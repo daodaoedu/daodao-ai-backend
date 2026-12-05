@@ -28,6 +28,12 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+    # 限制 json-file log 大小（10m x 3），讓 Docker 自行輪替
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file:
       - .env.prod
     # volumes:
@@ -50,7 +56,10 @@ services:
       - prod
     healthcheck:
       test: ["CMD-SHELL", 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli ping | grep -qx PONG']
-      interval: 5s
+      # 啟動期每 2 秒檢查（depends_on service_healthy 不變慢），之後每 30 秒一次
+      interval: 30s
       timeout: 3s
       retries: 5
-      start_period: 5s
+      start_period: 10s
+      start_interval: 2s
+    logging: *default-logging
