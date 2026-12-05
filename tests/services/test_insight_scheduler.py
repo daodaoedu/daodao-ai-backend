@@ -29,7 +29,8 @@ def _make_scheduler() -> InsightScheduler:
         )
     }
     database = MagicMock()
-    return InsightScheduler(settings, database)
+    cache_client = MagicMock()  # try_acquire_lock 回傳 truthy → 視為取得執行鎖
+    return InsightScheduler(settings, database, cache_client)
 
 
 def _make_practice(practice_id: int) -> MagicMock:

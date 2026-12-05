@@ -2,62 +2,11 @@
 
 import json
 import pickle
-import shutil
-import subprocess
-import time
-import tempfile
 from unittest.mock import Mock
 
 import pytest
-import redis
 
-from src.config import RedisSettings
-from src.services.cache.client import CacheClient
-
-
-@pytest.fixture
-def redis_client():
-    server = shutil.which("redis-server")
-    if not server:
-        pytest.skip("redis-server is required for cache integration regressions")
-    temp_dir = tempfile.TemporaryDirectory(prefix="cache-test-", dir="/tmp")
-    socket = temp_dir.name + "/redis.sock"
-    process = subprocess.Popen(
-        [
-            server,
-            "--port",
-            "0",
-            "--unixsocket",
-            socket,
-            "--save",
-            "",
-            "--appendonly",
-            "no",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    client = redis.Redis(unix_socket_path=socket)
-    try:
-        for _ in range(100):
-            try:
-                client.ping()
-                break
-            except redis.ConnectionError:
-                time.sleep(0.01)
-        else:
-            pytest.fail("disposable Redis did not start")
-        yield client
-    finally:
-        client.close()
-        process.terminate()
-        process.wait(timeout=5)
-        temp_dir.cleanup()
-
-
-@pytest.fixture
-def cache(redis_client):
-    return CacheClient(redis_client, RedisSettings(_env_file=None))
+# redis_client / cache fixtures 定義在 tests/conftest.py
 
 
 @pytest.mark.parametrize("expire, expected_ttl", [(None, 600), (120, 120), (0, 600)])
