@@ -34,7 +34,6 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi",
     # 公用工具
     "python-dotenv",
-    "matplotlib",
     "click",
     "tqdm",
     "pyjwt",
@@ -44,10 +43,8 @@ dependencies = [
     "fastapi-cache2==0.2.1",
     "aioredis==2.0.1",
     "slowapi==0.1.8",
-    # 向量資料庫 / Embeddings
+    # 向量資料庫
     "qdrant-client",
-    "fastembed",
-    "sentence-transformers==5.1.0",
     "clickhouse-connect",
     "clickhouse_driver",
     "openai>=2.30.0",
