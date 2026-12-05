@@ -197,5 +197,6 @@ LLMClient.generate(prompt, **kwargs)
 ## 認證機制
 
 - **JWT（HS256）**：解析 `_id` → 查詢 `User.external_id`
-- **生產環境**：需附帶 `x-api-key` header
+- **服務間端點**（`/api/v1/cohort-summary/*`、`/api/v1/encouragement/*`，只有 daodao-server 會打）：任何環境都要 `X-Service-Token` = `API_SECRET_KEY`（`require_service_caller`）；瀏覽器端點不需要 API key
+- **`/metrics`**：要 `Authorization: Bearer <METRICS_SECRET>`
 - **匿名模式**：支援無 token 瀏覽（`UserDep` optional）

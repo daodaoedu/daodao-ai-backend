@@ -13,7 +13,13 @@ from fastapi.testclient import TestClient
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from src.dependencies import get_current_user, get_database_postgres, get_llm_client
+from src.dependencies import (
+    SERVICE_PRINCIPAL,
+    get_current_user,
+    get_database_postgres,
+    get_llm_client,
+    require_service_caller,
+)
 from src.routers.encouragement import router
 from src.schemas.encouragement import GenerateEncouragementResponse
 
@@ -45,8 +51,14 @@ def _database():
     return database
 
 
+def _as_service_caller():
+    # 服務閘門另由 tests/security/__tests__/test_service_auth_scope.py 驗證
+    app.dependency_overrides[require_service_caller] = lambda: SERVICE_PRINCIPAL
+
+
 @pytest.fixture
 def client_authed():
+    _as_service_caller()
     app.dependency_overrides[get_database_postgres] = _database
     app.dependency_overrides[get_current_user] = lambda: "42"
     app.dependency_overrides[get_llm_client] = lambda: _make_llm()
@@ -56,6 +68,7 @@ def client_authed():
 
 @pytest.fixture
 def client_anon():
+    _as_service_caller()
     app.dependency_overrides[get_database_postgres] = _database
     app.dependency_overrides[get_current_user] = lambda: None
     app.dependency_overrides[get_llm_client] = lambda: _make_llm()

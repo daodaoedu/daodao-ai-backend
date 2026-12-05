@@ -140,29 +140,20 @@ def test_trailing_slash_rejects_before_redirect_and_allows_authorized_scrape(
     assert "# HELP" in allowed.text
 
 
-@pytest.mark.parametrize("header", ["x-api-key", "X-Service-Token"])
-def test_general_service_access_stays_independent_of_metrics_token(
-    client_factory, header
-):
-    client = client_factory()
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_metrics_guard_does_not_gate_ordinary_api(client_factory, environment):
+    """一般 API 的認證由各 router（JWT／require_service_caller）負責，middleware 只守 /metrics。"""
+    client = client_factory(environment)
     assert client.get("/api/v1/health").json() == {"ok": True}
-    assert client.get("/api/v1/protected-probe").status_code == 403
-    assert (
-        client.get("/api/v1/protected-probe", headers={header: API_TOKEN}).status_code
-        == 200
-    )
+    assert client.get("/api/v1/protected-probe").status_code == 200
+    # metrics 憑證不會變成一般 API 的憑證，一般服務 token 也不能開 /metrics（見上方）
     assert (
         client.get(
             "/api/v1/protected-probe",
             headers={"Authorization": f"Bearer {METRICS_TOKEN}"},
         ).status_code
-        == 403
+        == 200
     )
-
-
-def test_development_general_api_bypass_is_unchanged(client_factory):
-    client = client_factory("development")
-    assert client.get("/api/v1/protected-probe").status_code == 200
 
 
 def test_non_ascii_authorization_is_denied_without_internal_error(client_factory):
