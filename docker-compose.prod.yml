@@ -4,8 +4,10 @@ networks:
 
 services:
   backend-prod:
+    # CD 會設定 AI_BACKEND_IMAGE 為 GitHub Actions 推到 Docker Hub 的映像並以 --no-build 啟動；
+    # 本機未設定時沿用 build: . 自行 build 成 daodao-ai-backend:prod
     build: .
-    image: daodao-ai-backend:prod
+    image: ${AI_BACKEND_IMAGE:-daodao-ai-backend:prod}
     restart: unless-stopped
     depends_on:
       redis-prod:
