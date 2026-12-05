@@ -82,7 +82,9 @@ async def lifespan(app: FastAPI):
 
     # 啟動精選洞察排程（LLM backend 未設定時跳過，不影響主服務）
     try:
-        insight_scheduler = InsightScheduler(settings, app.state.database)
+        insight_scheduler = InsightScheduler(
+            settings, app.state.database, app.state.cache_client
+        )
         insight_scheduler.start()
         app.state.insight_scheduler = insight_scheduler
     except (ValueError, RuntimeError) as exc:

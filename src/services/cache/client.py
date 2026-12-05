@@ -3,6 +3,7 @@ from datetime import timedelta
 from typing import Any, Optional
 
 import redis
+from redis.lock import Lock
 
 from src.config import RedisSettings
 from src.logger import AppLogger
@@ -50,3 +51,13 @@ class CacheClient:
 
     def expire(self, name: str, expire: Optional[int] = None) -> None:
         self.client.expire(name, expire or 600)
+
+    def try_acquire_lock(self, name: str, timeout: int) -> Optional[Lock]:
+        """
+        非阻塞取得跨 process 的 Redis 鎖（SET NX PX + 隨機 token）。
+        取得成功回傳 Lock（用完呼叫 release()），已被他人持有回傳 None。
+        timeout（秒）為鎖的存活上限：持有者 crash 時鎖會自動過期，不會永久卡住。
+        Redis 連線錯誤直接拋出 redis.RedisError，由呼叫端決定如何處理。
+        """
+        lock = self.client.lock(name, timeout=timeout, blocking=False)
+        return lock if lock.acquire() else None
