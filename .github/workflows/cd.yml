@@ -49,7 +49,10 @@ jobs:
   #   - 或 CI 被跳過（例如直接手動部署）
   # 輸出：
   #   - image-tag：環境標籤（prod/dev）供後續步驟使用
-
+  # 映像：
+  #   - <DOCKERHUB_USERNAME>/daodao-ai-backend:<env>-<commit sha>（部署用，不可變）
+  #   - <DOCKERHUB_USERNAME>/daodao-ai-backend:<env>（最新一版的浮動 tag）
+  # 在 GitHub Actions 上 build，VPS 只 pull，避免部署時佔用 prod 的 CPU / RAM 與留下 build cache
   # ===============================
   build:
     runs-on: ubuntu-latest
@@ -60,31 +63,50 @@ jobs:
     outputs:
       image-tag: ${{ steps.meta.outputs.image-tag }}
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Set Environment Variables
         id: meta
         run: |
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "IMAGE_TAG=prod" >> $GITHUB_ENV
-            echo "APP_ENV=prod" >> $GITHUB_ENV
-            echo "CACHE_TAG=prod" >> $GITHUB_ENV
             echo "image-tag=prod" >> $GITHUB_OUTPUT
           else
-            echo "IMAGE_TAG=dev" >> $GITHUB_ENV
-            echo "APP_ENV=dev" >> $GITHUB_ENV
-            echo "CACHE_TAG=dev" >> $GITHUB_ENV
             echo "image-tag=dev" >> $GITHUB_OUTPUT
           fi
-      - name: Dummy Build Step
-        run: |
-          echo "執行 build 任務"
-          echo "Build completed successfully"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/daodao-ai-backend:${{ steps.meta.outputs.image-tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/daodao-ai-backend:${{ steps.meta.outputs.image-tag }}-${{ github.sha }}
+          # builder 階段（torch / uv sync）用 GitHub Actions cache，依環境分開
+          cache-from: type=gha,scope=ai-backend-${{ steps.meta.outputs.image-tag }}
+          cache-to: type=gha,mode=max,scope=ai-backend-${{ steps.meta.outputs.image-tag }}
+
   deploy:
     env:
       APP_DIR: /root/daodao-ai-backend
 
     runs-on: ubuntu-latest
     needs: [build]
-    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    # 一定要有剛 push 的映像才部署
+    if: ${{ always() && needs.build.result == 'success' }}
     environment: ${{ needs.build.outputs.image-tag == 'prod' && 'production' || 'development' }}
     timeout-minutes: 15
     steps:
@@ -108,6 +130,7 @@ jobs:
       - name: Deploy to Linode
         env:
           METRICS_SECRET: ${{ secrets.METRICS_SECRET }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           REDIS_PASSWORD_DEV: ${{ secrets.REDIS_PASSWORD_DEV }}
           REDIS_PASSWORD_PROD: ${{ secrets.REDIS_PASSWORD_PROD }}
           LINODE_INSTANCE_IP: ${{ secrets.LINODE_INSTANCE_IP }}
@@ -125,9 +148,11 @@ jobs:
           fi
           METRICS_SECRET_B64="$(printf '%s' "$METRICS_SECRET" | base64 | tr -d '\n')"
           REDIS_PASSWORD_B64="$(printf '%s' "$REDIS_PASSWORD" | base64 | tr -d '\n')"
+          DOCKERHUB_TOKEN_B64="$(printf '%s' "$DOCKERHUB_TOKEN" | base64 | tr -d '\n')"
           {
             printf 'METRICS_SECRET_B64=%s\n' "$METRICS_SECRET_B64"
             printf 'REDIS_PASSWORD_B64=%s\n' "$REDIS_PASSWORD_B64"
+            printf 'DOCKERHUB_TOKEN_B64=%s\n' "$DOCKERHUB_TOKEN_B64"
             cat << 'ENDSSH'
             set -e
             export src_DIR=${{ env.APP_DIR }}
@@ -138,6 +163,9 @@ jobs:
             export IMAGE_TAG=${{ env.IMAGE_TAG }}
             export COMMIT_SHA=${{ env.COMMIT_SHA }}
             export BRANCH_NAME=${{ env.BRANCH_NAME }}
+            # compose 的 backend-${src_ENV} 讀這個變數決定用哪個映像（本機未設定時退回自行 build 的 daodao-ai-backend:<env>）
+            IMAGE_REPO="${DOCKERHUB_USERNAME}/daodao-ai-backend"
+            export AI_BACKEND_IMAGE="${IMAGE_REPO}:${IMAGE_TAG}-${COMMIT_SHA}"
 
             echo "=== Starting deployment for $src_ENV environment ==="
 
@@ -234,10 +262,24 @@ jobs:
             echo "✅ Generated $ENV_FILE with latest GitHub Secrets"
 
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile "$src_ENV" config --quiet
-            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile "$src_ENV" build "backend-${src_ENV}"
+            # ===== 拉取 GitHub Actions 已 build 好的映像（VPS 不再 build）=====
+            # 用一次性的 docker config 登入，映像為 private 也能 pull，且不把 token 留在 VPS 上
+            echo "=== Pulling image ${AI_BACKEND_IMAGE} ==="
+            PULL_DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$PULL_DOCKER_CONFIG"' EXIT
+            printf '%s' "$DOCKERHUB_TOKEN_B64" | base64 --decode | \
+              docker --config "$PULL_DOCKER_CONFIG" login --username "$DOCKERHUB_USERNAME" --password-stdin >/dev/null
+            if ! docker --config "$PULL_DOCKER_CONFIG" pull "$AI_BACKEND_IMAGE"; then
+              echo "❌ Failed to pull ${AI_BACKEND_IMAGE}"
+              exit 1
+            fi
+            rm -rf "$PULL_DOCKER_CONFIG"
+            unset DOCKERHUB_TOKEN_B64
+            echo "✅ Image pulled"
+
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile "$src_ENV" config --format json | \
               docker run --rm --interactive --network none --env "PREFLIGHT_SERVICE=backend-${src_ENV}" --entrypoint python \
-                "daodao-ai-backend:${IMAGE_TAG}" -c 'import json, os, sys; environment = json.load(sys.stdin)["services"][os.environ["PREFLIGHT_SERVICE"]]["environment"]; os.environ.update({key: str(value) for key, value in environment.items() if value is not None}); from src.config import get_settings; get_settings()'
+                "$AI_BACKEND_IMAGE" -c 'import json, os, sys; environment = json.load(sys.stdin)["services"][os.environ["PREFLIGHT_SERVICE"]]["environment"]; os.environ.update({key: str(value) for key, value in environment.items() if value is not None}); from src.config import get_settings; get_settings()'
 
             # ===== 清理舊容器 =====
             echo "=== Cleaning up old containers for $src_ENV ==="
@@ -250,9 +292,9 @@ jobs:
 
             sleep 3
 
-            # 啟動新容器
-            if make up-${src_ENV}; then
-                echo "✅ New image build and container started, verifying health..."
+            # 啟動新容器（--no-build：只用剛 pull 的映像，絕不在 VPS 上 build）
+            if docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" --profile "$src_ENV" up -d --no-build; then
+                echo "✅ Pulled image and container started, verifying health..."
             else
                 echo "❌ Failed to start new container"
                 echo "=== Checking container logs ==="
@@ -298,6 +340,18 @@ jobs:
                     fi
                 fi
             done
+
+            # ===== 清理舊映像（只動本 repo 的映像）=====
+            # 保留目前這版與前一版 ${src_ENV}-<sha>（方便手動回滾），其餘刪除；正在使用的映像 rmi 會失敗，忽略即可
+            echo "=== Pruning old daodao-ai-backend images for $src_ENV ==="
+            docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep "^${src_ENV}-" | grep -vx "${src_ENV}-${COMMIT_SHA}" | \
+              tail -n +2 | while read -r old_tag; do
+                docker rmi "${IMAGE_REPO}:${old_tag}" || true
+              done || true
+            # 舊流程在 VPS 上 build 的本機 tag，改用 Docker Hub 映像後不再使用
+            docker rmi "daodao-ai-backend:${src_ENV}" 2>/dev/null || true
+            # 只清 dangling 映像，不動其他 repo 仍有 tag 的映像
+            docker image prune -f || true
 
             echo "=== Checking Docker Containers ==="
             docker ps -a --format "table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"
