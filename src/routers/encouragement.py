@@ -1,8 +1,8 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import String, select
 from starlette.concurrency import run_in_threadpool
 
-from src.dependencies import DatabaseDep, LLMDep, UserDep
+from src.dependencies import DatabaseDep, LLMDep, UserDep, require_service_caller
 from src.logger import AppLogger
 from src.middleware.limiter import limiter
 from src.models.User import User
@@ -16,7 +16,12 @@ from src.schemas.encouragement import (
 
 logger = AppLogger(__name__).get_logger()
 
-router = APIRouter(prefix="/v1/encouragement", tags=["encouragement"])
+# 只有 daodao-server 會打（轉發講師 JWT）；任何環境都要 X-Service-Token，瀏覽器不能直接呼叫
+router = APIRouter(
+    prefix="/v1/encouragement",
+    tags=["encouragement"],
+    dependencies=[Depends(require_service_caller)],
+)
 
 
 def _build_prompt(req: GenerateEncouragementRequest) -> str:

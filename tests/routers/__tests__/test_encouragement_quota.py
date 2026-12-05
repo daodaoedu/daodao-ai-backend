@@ -17,7 +17,13 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from src.dependencies import get_current_user, get_database_postgres, get_llm_client
+from src.dependencies import (
+    SERVICE_PRINCIPAL,
+    get_current_user,
+    get_database_postgres,
+    get_llm_client,
+    require_service_caller,
+)
 from src.models.AIQueryLog import AIQueryLog
 from src.models.UserTokenQuota import UserTokenQuota
 from src.routers.encouragement import router
@@ -78,6 +84,8 @@ def harness(monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[get_current_user] = lambda: state.identity
+    # 服務閘門另由 tests/security/__tests__/test_service_auth_scope.py 驗證
+    app.dependency_overrides[require_service_caller] = lambda: SERVICE_PRINCIPAL
     app.dependency_overrides[get_llm_client] = lambda: llm
     app.dependency_overrides[get_database_postgres] = lambda: SimpleNamespace(
         get_session=session_factory, get_quota_session=session_factory
