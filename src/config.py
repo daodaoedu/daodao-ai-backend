@@ -15,6 +15,20 @@ _ENV = os.getenv("ENVIRONMENT", "development")
 _ENV_FILE = ".env.prod" if _ENV == "production" else ".env.dev"
 
 
+JWT_SECRET_PLACEHOLDERS = frozenset(
+    {
+        "xxxxxxxxxxxxxxxx",
+        "xxxxxxxxxxxxxxxxxxxxx.bbbbbbbbbbbbbb.ddd-cccccccccc-dddddddd",
+    }
+)
+API_SECRET_PLACEHOLDERS = frozenset({"xxxxxxxxxxxxxxxx", "supersecurekey"})
+
+
+def is_unconfigured_secret(secret: str, placeholders: frozenset[str]) -> bool:
+    normalized = secret.strip()
+    return not normalized or normalized in placeholders
+
+
 class BaseConfigSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=[_ENV_FILE, ".env", str(ENV_FILE_PATH)],
@@ -41,6 +55,7 @@ class RedisSettings(BaseConfigSettings):
     )
 
     url: str = "redis://localhost:6379/0"
+    password: str = ""
 
     # Cache settings
     ttl_hours: int = 6  # Cache TTL in hours
@@ -70,6 +85,20 @@ class PostgreSQLSettings(BaseSettings):
     echo_sql: bool = Field(default=False, description="Enable SQL query logging")
     pool_size: int = Field(default=20, description="Database connection pool size")
     max_overflow: int = Field(default=0, description="Maximum pool overflow")
+    quota_pool_size: int = Field(
+        default=2,
+        ge=1,
+        description="Isolated generation quota connections per process (no overflow)",
+    )
+
+    # 啟動時等 DB 起來（daodao#362）：主機重開機時 pg 容器在另一個 compose project，
+    # 無法用 depends_on 等待，DB 晚幾秒起來就會讓整個 app 啟動失敗
+    connect_max_attempts: int = Field(
+        default=30, ge=1, description="啟動時連線 DB 的最多嘗試次數"
+    )
+    connect_retry_interval_seconds: float = Field(
+        default=2.0, ge=0, description="啟動時連線 DB 失敗後的重試間隔（秒）"
+    )
 
 
 class ClickHouseSettings(BaseSettings):
@@ -99,7 +128,9 @@ class InsightSettings(BaseConfigSettings):
     )
 
     schedule_cron: str = "0 1 * * *"  # 預設每天 01:00 UTC
-    llm_backend: str = "groq"  # 預設使用 Groq
+    # 預設 cloudflare：groq 免費層的 llama-3.3-70b-versatile 已下架（404），dev env 沒設 INSIGHT__LLM_BACKEND
+    # 時平台 AI（精選洞察、場次成果摘要）一定失敗；cloudflare 只需 CLOUDFLARE_ACCOUNT_ID + LLM_BACKEND__CLOUDFLARE__API_KEY
+    llm_backend: str = "cloudflare"
 
 
 _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
@@ -115,7 +146,7 @@ _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
     },
     "groq": {
         "url": "https://api.groq.com/openai/v1",
-        "model": "llama-3.3-70b-versatile",
+        "model": "openai/gpt-oss-20b",
     },
     "cloudflare": {
         "url": "https://api.cloudflare.com/client/v4/accounts/PLACEHOLDER/ai/v1",
@@ -148,10 +179,11 @@ class Settings(BaseConfigSettings):
         env_nested_delimiter="__",
         case_sensitive=False,
         validate_assignment=True,
+        hide_input_in_errors=True,
     )
 
     app_version: str = "0.1.0"
-    debug: bool = True
+    debug: bool = False
     environment: Literal["development", "staging", "production"] = "development"
     service_name: str = "daodao-ai-backend-api"
 
@@ -184,7 +216,7 @@ class Settings(BaseConfigSettings):
         data["llm_backend"] = merged
         return data
 
-    jwt_security: str = "xxxxxxxxxxxxxxxx"
+    jwt_security: str = Field(..., description="JWT signing secret")
     jwt_expiration: str = "1h"
 
     # Qdrant
@@ -193,7 +225,8 @@ class Settings(BaseConfigSettings):
 
     #
     cloudflare_account_id: str = ""
-    api_secret_key: str = "xxxxxxxxxxxxxxxx"
+    api_secret_key: str = Field(..., description="Internal service API key")
+    metrics_secret: str = ""
 
     @model_validator(mode="after")
     def _inject_cloudflare_account_id(self) -> "Settings":
@@ -215,6 +248,24 @@ class Settings(BaseConfigSettings):
                         ),
                     },
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_production_debug(self) -> "Settings":
+        if self.environment == "production" and self.debug:
+            raise ValueError("DEBUG must be disabled in production")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_secrets(self) -> "Settings":
+        if is_unconfigured_secret(self.jwt_security, JWT_SECRET_PLACEHOLDERS):
+            raise ValueError(
+                "JWT_SECURITY must be configured (empty or using placeholder)"
+            )
+        if is_unconfigured_secret(self.api_secret_key, API_SECRET_PLACEHOLDERS):
+            raise ValueError(
+                "API_SECRET_KEY must be configured (empty or using placeholder)"
+            )
         return self
 
 

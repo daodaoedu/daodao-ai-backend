@@ -1,0 +1,119 @@
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import String, select
+from starlette.concurrency import run_in_threadpool
+
+from src.dependencies import DatabaseDep, LLMDep, UserDep, require_service_caller
+from src.logger import AppLogger
+from src.middleware.limiter import limiter
+from src.models.User import User
+from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
+from src.services.llm.logging_client import LoggingLLMClient
+from src.services.quota_service import QuotaExceededError
+from src.schemas.encouragement import (
+    GenerateEncouragementRequest,
+    GenerateEncouragementResponse,
+)
+
+logger = AppLogger(__name__).get_logger()
+
+# 只有 daodao-server 會打（轉發講師 JWT）；任何環境都要 X-Service-Token，瀏覽器不能直接呼叫
+router = APIRouter(
+    prefix="/v1/encouragement",
+    tags=["encouragement"],
+    dependencies=[Depends(require_service_caller)],
+)
+
+
+def _build_prompt(req: GenerateEncouragementRequest) -> str:
+    title = GuardrailLayer.sanitize_user_input(req.practiceTitle)
+    mood = (
+        GuardrailLayer.sanitize_user_input(req.mood) if req.mood is not None else None
+    )
+    note = (
+        GuardrailLayer.sanitize_user_input(req.note) if req.note is not None else None
+    )
+    nickname = (
+        GuardrailLayer.sanitize_user_input(req.learnerNickname)
+        if req.learnerNickname is not None
+        else None
+    ) or "這位學員"
+
+    mood_line = f"- 目前心情：{mood}" if mood else "- 目前心情：未填寫"
+    if note:
+        note_line = f"- 打卡心得：{note}"
+    else:
+        note_line = "- 打卡心得：未填寫（請把焦點放在練習本身）"
+
+    return f"""你是一位溫暖、細膩的學習教練，正在為學員撰寫一段鼓勵訊息。
+
+學員資訊：
+- 暱稱：{nickname}
+- 正在進行的練習：{title}
+{mood_line}
+{note_line}
+
+請根據上述打卡內容，寫一段 2 到 3 句的鼓勵訊息，要求：
+- 使用繁體中文，語氣親切自然，像真人教練在對話。
+- 具體呼應學員實際填寫的心得或練習內容，不要用空泛的場面話。
+- 若心情偏負面（挫折、無聊、想放棄），要格外同理，先接住情緒再給予支持。
+- 若心得為空，就把焦點放在這個練習本身，肯定學員願意持續練習。
+- 只輸出鼓勵訊息本身，不要加任何前後綴、標題、引號或說明。"""
+
+
+def _resolve_user_id(current_user: str, database: DatabaseDep) -> int | None:
+    # JWT identities may be PostgreSQL ids or legacy Mongo/external ids.
+    # Quotas and query logs always use the canonical PostgreSQL users.id.
+    with database.get_session() as db:
+        user_id = None
+        if (
+            current_user.isascii()
+            and current_user.isdecimal()
+            and len(current_user) <= 10
+            and int(current_user) <= 2**31 - 1
+        ):
+            # users.id is a PostgreSQL INTEGER; longer numeric Mongo ids fall back.
+            user_id = db.scalar(select(User.id).where(User.id == int(current_user)))
+        if user_id is None:
+            user_id = db.scalar(select(User.id).where(User.mongo_id == current_user))
+        if user_id is None:
+            user_id = db.scalar(
+                select(User.id).where(User.external_id.cast(String) == current_user)
+            )
+    return user_id
+
+
+@router.post("/generate", response_model=GenerateEncouragementResponse)
+@limiter.limit("10/minute")
+async def generate_encouragement(
+    request: Request,
+    current_user: UserDep,
+    req: GenerateEncouragementRequest,
+    llm_client: LLMDep,
+    database: DatabaseDep,
+):
+    """依打卡內容生成一段個人化鼓勵訊息（繁體中文）。"""
+    if current_user is None:
+        raise HTTPException(status_code=401, detail="未通過身份驗證")
+
+    user_id = await run_in_threadpool(_resolve_user_id, current_user, database)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="未通過身份驗證")
+
+    try:
+        prompt = _build_prompt(req)
+    except GuardrailViolationError:
+        raise HTTPException(status_code=400, detail="輸入內容違反安全規則") from None
+
+    logging_client = LoggingLLMClient(
+        llm_client=llm_client,
+        db_session_factory=database.get_session,
+        quota_session_factory=database.get_quota_session,
+        context="encouragement",
+        user_id=str(user_id),
+    )
+    try:
+        output, _cost, _usage, _backend_name = await logging_client.generate(prompt)
+    except QuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail="Token 配額已用盡") from exc
+
+    return GenerateEncouragementResponse(draft=output.strip())

@@ -182,6 +182,11 @@ class PracticeService:
                     [PracticeStatus.DRAFT.value, PracticeStatus.ARCHIVED.value]
                 ),
                 Practice.deleted_at.is_(None),
+                or_(
+                    Practice.privacy_status == PracticePrivacyStatus.PUBLIC.value,
+                    (Practice.privacy_status == PracticePrivacyStatus.DELAYED.value)
+                    & (Practice.status == PracticeStatus.COMPLETED.value),
+                ),
             )
             .distinct()
             .limit(limit)
@@ -214,6 +219,11 @@ class PracticeService:
                     [PracticeStatus.DRAFT.value, PracticeStatus.ARCHIVED.value]
                 ),
                 Practice.deleted_at.is_(None),
+                or_(
+                    Practice.privacy_status == PracticePrivacyStatus.PUBLIC.value,
+                    (Practice.privacy_status == PracticePrivacyStatus.DELAYED.value)
+                    & (Practice.status == PracticeStatus.COMPLETED.value),
+                ),
             )
             .distinct()
             .limit(limit)
@@ -225,7 +235,16 @@ class PracticeService:
         # ── 5. PracticeCheckIn.note（長文截斷）──────────────────────
         note_rows = (
             db.query(PracticeCheckIn.note)
-            .filter(PracticeCheckIn.note.ilike(pattern))
+            .join(Practice, Practice.id == PracticeCheckIn.practice_id)
+            .filter(
+                PracticeCheckIn.note.ilike(pattern),
+                Practice.deleted_at.is_(None),
+                or_(
+                    Practice.privacy_status == PracticePrivacyStatus.PUBLIC.value,
+                    (Practice.privacy_status == PracticePrivacyStatus.DELAYED.value)
+                    & (Practice.status == PracticeStatus.COMPLETED.value),
+                ),
+            )
             .distinct()
             .limit(limit)
             .all()
@@ -282,6 +301,11 @@ class PracticeService:
                 Practice.deleted_at.is_(None),
                 Practice.status.notin_(
                     [PracticeStatus.DRAFT.value, PracticeStatus.ARCHIVED.value]
+                ),
+                or_(
+                    Practice.privacy_status == PracticePrivacyStatus.PUBLIC.value,
+                    (Practice.privacy_status == PracticePrivacyStatus.DELAYED.value)
+                    & (Practice.status == PracticeStatus.COMPLETED.value),
                 ),
                 or_(
                     Practice.title.ilike(pattern),
@@ -425,9 +449,6 @@ class PracticeService:
                     checkin_exists,
                 )
             )
-            logger.info(
-                str(query.statement.compile(compile_kwargs={"literal_binds": True}))
-            )
         return query
 
     # =========================================================
@@ -435,18 +456,16 @@ class PracticeService:
     @staticmethod
     def _apply_filters(query, tags, duration_min, duration_max, status):
         if tags:
-            logger.info(f"Applying tags filter: {tags}")
             # Get tag IDs from tag names
             tag_ids = query.session.query(Tag.id).filter(Tag.name.in_(tags)).all()
             tag_ids = [t.id for t in tag_ids]
-            logger.info(f"Resolved tag IDs: {tag_ids}")
             if tag_ids:
                 query = query.join(EntityTag, EntityTag.entity_id == Practice.id)
                 query = query.filter(
                     EntityTag.entity_type == "practice", EntityTag.tag_id.in_(tag_ids)
                 )
             else:
-                logger.warning(f"No tag IDs found for tags: {tags}")
+                logger.warning("No matching tag IDs found")
 
         if duration_min is not None:
             query = query.filter(Practice.duration_days >= duration_min)

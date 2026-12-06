@@ -11,16 +11,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_NO_CACHE=1
 
-# ⭐ 關鍵步驟：先安裝 CPU-only PyTorch
-# 這會強制 sentence-transformers 使用 CPU 版本
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install \
-    torch==2.9.1+cpu \
-    torchvision \
-    --index-url https://download.pytorch.org/whl/cpu
-
-# 然後安裝其他生產依賴
-# uv 會尊重已安裝的 torch 版本
+# 安裝生產依賴
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=/app/uv.lock \
     --mount=type=bind,source=pyproject.toml,target=/app/pyproject.toml \
@@ -36,7 +27,8 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app \
     TZ=Asia/Taipei \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    WEB_CONCURRENCY=2
 
 # 建立非 root 使用者（安全最佳實踐）
 RUN groupadd -r appuser && \
@@ -53,13 +45,13 @@ USER appuser
 
 # 健康檢查
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8000/api/ping/health', timeout=5)" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=5)" || exit 1
 
 # 開放連接埠
 EXPOSE 8000
 
 # 啟動命令
-# production multiprocessing
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# production multiprocessing：worker 數由 WEB_CONCURRENCY 控制（uvicorn 原生支援，預設 2）
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
 # development single process
 # CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]

@@ -71,7 +71,7 @@ def get_feed(
             FROM practices p
             JOIN users u ON u.id = p.user_id AND u.is_open_profile = true
             LEFT JOIN entity_resources er ON er.entity_id=p.id AND er.entity_type='practice'
-            WHERE p.privacy_status = 'public'
+            WHERE (p.privacy_status = 'public' OR (p.privacy_status = 'delayed' AND p.status = 'completed'))
             GROUP BY p.id
             """
         )

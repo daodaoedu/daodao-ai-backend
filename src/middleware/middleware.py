@@ -1,7 +1,9 @@
+import hmac
 import time
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator, metrics
 from slowapi import _rate_limit_exceeded_handler
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -71,48 +73,31 @@ def setup_middlewares(app: FastAPI):
 
     app.add_middleware(LoggingMiddleware)
 
-    from fastapi import HTTPException
-
-    class ApiKeyMiddleware(BaseHTTPMiddleware):
-        def __init__(self, app, api_key: str, environment: str):
-            super().__init__(app)
-            self.api_key = api_key
-            self.environment = environment
-            self.exempt_paths = (
-                "/api/v1/ping",
-                "/api/v1/health",
-                "/api/v1/admin",  # JWT 驗證已足夠，瀏覽器不送 x-api-key
-                "/metrics",
-                "/docs",
-                "/redoc",
-                "/openapi.json",
-            )
-
+    # 這裡只守 /metrics。一般 API 不做全域 API key 檢查：瀏覽器端點（feed、users、
+    # recommendation、insight、admin）靠 JWT 或公開讀取，f2e web／mobile 都不送 x-api-key；
+    # 服務間端點（cohort-summary、encouragement）在 router 掛 require_service_caller，
+    # 任何 ENVIRONMENT 都要 X-Service-Token。
+    class MetricsAuthMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
-            if self.environment == "development":
-                return await call_next(request)
-
-            # 不驗證的路徑
-            for path in self.exempt_paths:
-                if request.url.path.startswith(path):
-                    return await call_next(request)
-
-            expected_key = settings.api_secret_key
-            if not expected_key:
-                return await call_next(request)
-
-            api_key = request.headers.get("x-api-key")
-            if not api_key or api_key != expected_key:
-                raise HTTPException(
-                    status_code=403, detail="Forbidden: Invalid API Key"
-                )
+            if request.url.path.rstrip("/") == "/metrics":
+                secret = settings.metrics_secret
+                scheme, _, credential = request.headers.get(
+                    "authorization", ""
+                ).partition(" ")
+                if (
+                    not secret.strip()
+                    or scheme.lower() != "bearer"
+                    or not hmac.compare_digest(
+                        credential.encode("utf-8"), secret.encode("utf-8")
+                    )
+                ):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Forbidden: Invalid metrics credential"},
+                    )
             return await call_next(request)
 
-    app.add_middleware(
-        ApiKeyMiddleware,
-        api_key=settings.api_secret_key,
-        environment=settings.environment,
-    )
+    app.add_middleware(MetricsAuthMiddleware)
 
     # === Prometheus Instrumentator ===
     # /metrics endpoint for Prometheus to scrape

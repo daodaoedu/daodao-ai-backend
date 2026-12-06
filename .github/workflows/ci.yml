@@ -13,15 +13,66 @@ on:
   workflow_dispatch:
 
 jobs:
-  format:
-    name: Format & Lint
+  test:
+    name: Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: acl_test
+          POSTGRES_PASSWORD: acl_test
+          POSTGRES_DB: daodao_acl_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U acl_test -d daodao_acl_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.9.27
+          uv sync --frozen --python 3.12
+
+      - name: Install Redis for cache regressions
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes redis-server
+
+      - name: Run all unit tests
+        run: make test
+
+      - name: Run isolated Redis authentication regressions
+        run: |
+          docker compose version
+          .venv/bin/python3.12 -m pytest integration_tests/__tests__/test_redis_auth_compose.py integration_tests/__tests__/test_redis_app_auth.py -v
+
+      - name: Run real PostgreSQL feed permission and quota regressions
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg2://acl_test:acl_test@127.0.0.1:5432/daodao_acl_test
+        run: .venv/bin/python3.12 -m pytest integration_tests/__tests__/test_private_cohort_feed_postgres.py integration_tests/__tests__/test_quota_concurrency_postgres.py -v
+
+  format:
+    name: Format & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip

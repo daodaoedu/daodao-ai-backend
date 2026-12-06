@@ -17,8 +17,28 @@ from src.schemas.feed import (
     FeedTypeFilter,
     SlotType,
 )
+from src.services.feed.space_filter import (
+    SpaceFilter,
+    build_space_clause,
+    build_feed_visibility_clause,
+    matches_nothing,
+    restrict_to_joined_cohorts,
+)
 
 logger = AppLogger(__name__).get_logger()
+
+# Replies are at most one level deep. Public replies to private/missing parents
+# must not reveal a thread the comment API would omit from its visible tree.
+_PUBLIC_COMMENT_THREAD_SQL = """
+    cm.visibility = 'public'
+    AND (cm.parent_id IS NULL OR EXISTS (
+        SELECT 1 FROM comments parent
+        WHERE parent.id = cm.parent_id
+          AND parent.visibility = 'public'
+          AND parent.target_type = cm.target_type
+          AND parent.target_id = cm.target_id
+    ))
+"""
 
 
 class FeedService:
@@ -31,12 +51,14 @@ class FeedService:
         keyword: Optional[str] = None,
         tags: Optional[list[str]] = None,
         type_filter: FeedTypeFilter = FeedTypeFilter.ALL,
+        space_filter: Optional[SpaceFilter] = None,
     ) -> dict:
         """
         統一 feed 查詢：混合 practice + checkin。
 
         type_filter=ALL → Slot Pattern (A→B→C→C→C 循環)
         type_filter=PRACTICE|CHECKIN → 單類型時序回傳
+        space_filter → 依空間（個人實踐／共同挑戰／活動課程）縮小 practice 與 checkin pool
 
         current_user_external_id 用於 Router 層 per-user cache key。
         """
@@ -49,12 +71,20 @@ class FeedService:
             )
             user_id = _user.id if _user else None
 
+        if space_filter is not None and space_filter.cohort_ids:
+            joined = (
+                FeedService._fetch_joined_cohort_ids(db, user_id) if user_id else set()
+            )
+            space_filter = restrict_to_joined_cohorts(space_filter, joined)
+        if matches_nothing(space_filter):
+            return {"data": [], "next_cursor": None}
+
         if type_filter == FeedTypeFilter.ALL:
             return FeedService._get_feed_slot_pattern(
-                db, user_id, cursor, limit, keyword, tags
+                db, user_id, cursor, limit, keyword, tags, space_filter
             )
         return FeedService._get_feed_single_type(
-            db, user_id, cursor, limit, keyword, tags, type_filter
+            db, user_id, cursor, limit, keyword, tags, type_filter, space_filter
         )
 
     # =========================================================================
@@ -69,6 +99,7 @@ class FeedService:
         limit: int,
         keyword: Optional[str],
         tags: Optional[list[str]],
+        space_filter: Optional[SpaceFilter] = None,
     ) -> dict:
         """Assemble feed in A→B→C slot cycles (1:1:1 ratio)."""
         (
@@ -85,11 +116,25 @@ class FeedService:
 
         # Rule ③ skips up to 2 practices per cycle → need 3x buffer + 1 to detect has_next.
         practice_rows = FeedService._fetch_practice_pool(
-            db, p_cursor_time, p_cursor_id, max_cycles * 3 + 1, keyword, tags
+            db,
+            p_cursor_time,
+            p_cursor_id,
+            max_cycles * 3 + 1,
+            keyword,
+            tags,
+            space_filter,
+            requester_id=user_id,
         )
         # Extra buffer for checkins so cold-start cycles never starve.
         checkin_rows = FeedService._fetch_checkin_pool_with_counts(
-            db, c_cursor_time, c_cursor_id, max_cycles * 2 + 4, keyword, tags
+            db,
+            c_cursor_time,
+            c_cursor_id,
+            max_cycles * 2 + 4,
+            keyword,
+            tags,
+            space_filter,
+            requester_id=user_id,
         )
 
         # Personalized ranking: re-sort pools by social + engagement score.
@@ -212,12 +257,20 @@ class FeedService:
         keyword: Optional[str],
         tags: Optional[list[str]],
         type_filter: FeedTypeFilter,
+        space_filter: Optional[SpaceFilter] = None,
     ) -> dict:
         cursor_time, cursor_id = FeedService._parse_cursor_part(cursor or "")
 
         if type_filter == FeedTypeFilter.PRACTICE:
             rows = FeedService._fetch_practice_pool(
-                db, cursor_time, cursor_id, limit + 1, keyword, tags
+                db,
+                cursor_time,
+                cursor_id,
+                limit + 1,
+                keyword,
+                tags,
+                space_filter,
+                requester_id=user_id,
             )
             has_next = len(rows) > limit
             rows = rows[:limit]
@@ -267,7 +320,14 @@ class FeedService:
 
         else:  # CHECKIN
             rows = FeedService._fetch_checkin_pool_with_counts(
-                db, cursor_time, cursor_id, limit + 1, keyword, tags
+                db,
+                cursor_time,
+                cursor_id,
+                limit + 1,
+                keyword,
+                tags,
+                space_filter,
+                requester_id=user_id,
             )
             has_next = len(rows) > limit
             rows = rows[:limit]
@@ -359,9 +419,14 @@ class FeedService:
         limit: int,
         keyword: Optional[str] = None,
         tags: Optional[list[str]] = None,
+        space_filter: Optional[SpaceFilter] = None,
+        requester_id: Optional[int] = None,
     ) -> list:
+        visibility_clause, visibility_params = build_feed_visibility_clause(
+            space_filter, requester_id
+        )
         where_clauses = [
-            "p.privacy_status = 'public'",
+            visibility_clause,
             "p.status IN ('active', 'completed')",
             "p.deleted_at IS NULL",
             # Rule ④: 主題實踐需在 30 天內有打卡紀錄才出現
@@ -371,7 +436,7 @@ class FeedService:
             "    AND pc.created_at >= NOW() - INTERVAL '30 days'"
             ")",
         ]
-        bind_params: dict = {"limit": limit}
+        bind_params: dict = {"limit": limit, **visibility_params}
 
         if cursor_time and cursor_id is not None:
             where_clauses.append(
@@ -398,6 +463,11 @@ class FeedService:
             )
             bind_params["tags"] = tags
 
+        space_clause, space_params = build_space_clause(space_filter, "p")
+        if space_clause:
+            where_clauses.append(space_clause)
+            bind_params.update(space_params)
+
         where_sql = " AND ".join(where_clauses)
         sql = f"""
             SELECT
@@ -415,7 +485,7 @@ class FeedService:
             LEFT JOIN reactions r ON r.target_type = 'practice' AND r.target_id = p.id
             LEFT JOIN comments cm
                 ON cm.target_type = 'practice' AND cm.target_id = p.id
-                AND cm.visibility = 'public'
+                AND {_PUBLIC_COMMENT_THREAD_SQL}
             WHERE {where_sql}
             GROUP BY p.id, p.created_at, p.user_id, p.updated_at,
                 p.is_featured, p.featured_start_at, p.featured_end_at
@@ -432,14 +502,19 @@ class FeedService:
         limit: int,
         keyword: Optional[str] = None,
         tags: Optional[list[str]] = None,
+        space_filter: Optional[SpaceFilter] = None,
+        requester_id: Optional[int] = None,
     ) -> list:
         """Fetch checkins with reactions_count + comments_count for Slot A count logic."""
+        visibility_clause, visibility_params = build_feed_visibility_clause(
+            space_filter, requester_id
+        )
         where_clauses = [
-            "p.privacy_status = 'public'",
+            visibility_clause,
             "p.status IN ('active', 'completed')",
             "p.deleted_at IS NULL",
         ]
-        bind_params: dict = {"limit": limit}
+        bind_params: dict = {"limit": limit, **visibility_params}
 
         if cursor_time and cursor_id is not None:
             where_clauses.append(
@@ -464,6 +539,11 @@ class FeedService:
             )
             bind_params["tags"] = tags
 
+        space_clause, space_params = build_space_clause(space_filter, "p")
+        if space_clause:
+            where_clauses.append(space_clause)
+            bind_params.update(space_params)
+
         where_sql = " AND ".join(where_clauses)
         sql = f"""
             SELECT
@@ -478,13 +558,46 @@ class FeedService:
             LEFT JOIN reactions r ON r.target_type = 'checkin' AND r.target_id = c.id
             LEFT JOIN comments cm
                 ON cm.target_type = 'checkin' AND cm.target_id = c.id
-                AND cm.visibility = 'public'
+                AND {_PUBLIC_COMMENT_THREAD_SQL}
             WHERE {where_sql}
             GROUP BY c.id, c.created_at, c.user_id, c.practice_id
             ORDER BY c.created_at DESC, c.id DESC
             LIMIT :limit
         """
         return db.execute(text(sql), bind_params).fetchall()
+
+    @staticmethod
+    def _fetch_joined_cohort_ids(db: Session, user_id: int) -> set[int]:
+        """使用者已加入或所屬組織管理的活動課程，供篩選限縮範圍。"""
+        rows = db.execute(
+            text(
+                "SELECT cohort_id FROM cohort_enrollments"
+                " WHERE user_id = :user_id AND status = 'joined'"
+                " UNION"
+                " SELECT co.id AS cohort_id FROM cohorts co"
+                " JOIN programs pr ON pr.id = co.program_id"
+                " JOIN organization_members om ON om.organization_id = pr.organization_id"
+                " JOIN organization o ON o.id = om.organization_id"
+                " WHERE om.user_id = :user_id AND pr.kind = :program_kind"
+                " AND o.status = 'active'"
+            ),
+            {"user_id": user_id, "program_kind": "lighthouse"},
+        ).fetchall()
+        return {row.cohort_id for row in rows}
+
+    @staticmethod
+    def has_organization_feed_access(db: Session, user_id: int) -> bool:
+        """使用者是否屬於任何未停權組織；是的話主頁 feed 可能含私人燈塔內容。"""
+        row = db.execute(
+            text(
+                "SELECT 1 FROM organization_members om"
+                " JOIN organization o ON o.id = om.organization_id"
+                " WHERE om.user_id = :user_id AND o.status = 'active'"
+                " LIMIT 1"
+            ),
+            {"user_id": user_id},
+        ).first()
+        return row is not None
 
     # =========================================================================
     # Social Graph
@@ -942,13 +1055,13 @@ class FeedService:
             # 1. Counts
             count_rows = db.execute(
                 text(
-                    """
-                    SELECT target_id, COUNT(*) AS cnt
-                    FROM comments
-                    WHERE target_type = :target_type
-                      AND target_id IN :ids
-                      AND visibility = 'public'
-                    GROUP BY target_id
+                    f"""
+                    SELECT cm.target_id, COUNT(*) AS cnt
+                    FROM comments cm
+                    WHERE cm.target_type = :target_type
+                      AND cm.target_id IN :ids
+                      AND {_PUBLIC_COMMENT_THREAD_SQL}
+                    GROUP BY cm.target_id
                 """
                 ).bindparams(bindparam("ids", expanding=True)),
                 {"target_type": target_type, "ids": ids},
@@ -960,26 +1073,26 @@ class FeedService:
             # 2. Preview (latest 2 per target) using LATERAL join
             preview_rows = db.execute(
                 text(
-                    """
+                    f"""
                     SELECT sub.target_id, sub.id, sub.content, sub.created_at,
                            u.external_id AS user_external_id,
                            u.nickname AS user_name,
                            ct.photo_url AS user_photo_url,
                            u.custom_id AS user_custom_id
                     FROM (
-                        SELECT DISTINCT target_id AS target_id
-                        FROM comments
-                        WHERE target_type = :target_type
-                          AND target_id IN :ids
-                          AND visibility = 'public'
+                        SELECT DISTINCT cm.target_id AS target_id
+                        FROM comments cm
+                        WHERE cm.target_type = :target_type
+                          AND cm.target_id IN :ids
+                          AND {_PUBLIC_COMMENT_THREAD_SQL}
                     ) targets
                     CROSS JOIN LATERAL (
-                        SELECT id, content, created_at, user_id, target_id
-                        FROM comments
-                        WHERE target_type = :target_type
-                          AND target_id = targets.target_id
-                          AND visibility = 'public'
-                        ORDER BY created_at DESC
+                        SELECT cm.id, cm.content, cm.created_at, cm.user_id, cm.target_id
+                        FROM comments cm
+                        WHERE cm.target_type = :target_type
+                          AND cm.target_id = targets.target_id
+                          AND {_PUBLIC_COMMENT_THREAD_SQL}
+                        ORDER BY cm.created_at DESC
                         LIMIT 2
                     ) sub
                     JOIN users u ON u.id = sub.user_id

@@ -14,7 +14,7 @@ description: daodao-ai-backend codebase 地圖——FastAPI 分層、LLM client 
 ## 路由與掛載
 
 - 雙前綴：main.py 掛 `prefix="/api"`，各 router 內再帶 `/v1` → 實際路徑 `/api/v1/...`。健康檢查是 `/api/v1/health`。
-- admin 路由 `/api/v1/admin/*` 用 JWT（`get_admin_user`，role ∈ {admin, superadmin}），**豁免 x-api-key**；一般路由走 ApiKey middleware。
+- admin 路由 `/api/v1/admin/*` 用 JWT（`get_admin_user`，role ∈ {admin, superadmin}），一般瀏覽器路由靠 JWT（`UserDep`）或公開讀取，沒有全域 API key；服務間路由（cohort-summary、encouragement）在 router 掛 `require_service_caller`，任何環境都要 `X-Service-Token`；middleware 只守 `/metrics`。
 - `feedback`、`resource` router 存在但**未掛載**（main.py 註解掉）。
 
 ## 啟動依賴（lifespan 順序）
@@ -48,4 +48,4 @@ CI 精確 pin `black==25.9`、`ruff==0.14.1`（`.github/workflows/ci.yml`），�
 
 ## 跨 repo
 
-與 server 共用 PostgreSQL（storage 管 schema，ORM 需人工同步）與 JWT（HS256 `JWT_SECURITY`，fallback 讀 `auth_token` cookie；payload 帶 `id` 與 `_id`）。入向：f2e（feed/recommendation/insights）、admin-ui（`/api/v1/admin/*`）。詳見 `.claude/skills/system-map/SKILL.md`。
+與 server 共用 PostgreSQL（storage 管 schema，ORM 需人工同步）與 JWT（HS256 `JWT_SECURITY`，fallback 讀登入 cookie，名稱為 `AUTH_COOKIE_NAME`（預設 `auth_token`，dev `auth_token_dev`）；payload 帶 `id` 與 `_id`）。入向：f2e（feed/recommendation/insights）、admin-ui（`/api/v1/admin/*`）。詳見 `.claude/skills/system-map/SKILL.md`。

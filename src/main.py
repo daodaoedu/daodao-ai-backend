@@ -6,9 +6,18 @@ from sqlalchemy.orm import configure_mappers
 
 from src.config import get_settings
 from src.db.factory import make_database
+from src.dependencies import get_auth_cookie_name
 from src.logger import AppLogger
 from src.middleware.middleware import setup_middlewares
-from src.routers import feed, insight, ping, recommendation, users
+from src.routers import (
+    cohort_summary,
+    encouragement,
+    feed,
+    insight,
+    ping,
+    recommendation,
+    users,
+)
 from src.routers.admin import router as admin_router
 from src.services.cache.factory import make_cache_client
 from src.services.admin.llm_model_service import seed_llm_models
@@ -36,6 +45,8 @@ async def lifespan(app: FastAPI):
 
     """
     logger.info("Starting daodao ai backend API...")
+    # AUTH_COOKIE_NAME 設錯時在啟動就失敗，不要等到每個需登入請求才回 500（daodaoedu/daodao#526）
+    get_auth_cookie_name()
     logger.info("API ready")
 
     settings = get_settings()
@@ -71,7 +82,9 @@ async def lifespan(app: FastAPI):
 
     # 啟動精選洞察排程（LLM backend 未設定時跳過，不影響主服務）
     try:
-        insight_scheduler = InsightScheduler(settings, app.state.database)
+        insight_scheduler = InsightScheduler(
+            settings, app.state.database, app.state.cache_client
+        )
         insight_scheduler.start()
         app.state.insight_scheduler = insight_scheduler
     except (ValueError, RuntimeError) as exc:
@@ -101,9 +114,15 @@ def _build_servers(environment: str) -> list:
 
 _settings = get_settings()
 
+_is_production = _settings.environment == "production"
+
 app = FastAPI(
     title="DAODAO AI backend API",
     version="1.0.0",
+    debug=_settings.debug,
+    docs_url=None if _is_production else "/docs",
+    redoc_url=None if _is_production else "/redoc",
+    openapi_url=None if _is_production else "/openapi.json",
     servers=_build_servers(_settings.environment),
     lifespan=lifespan,
 )
@@ -117,6 +136,8 @@ app.include_router(recommendation.router, prefix="/api", tags=["recommendation"]
 app.include_router(users.router, prefix="/api", tags=["users"])
 app.include_router(feed.router, prefix="/api", tags=["feed"])
 app.include_router(insight.router, prefix="/api", tags=["insights"])
+app.include_router(encouragement.router, prefix="/api", tags=["encouragement"])
+app.include_router(cohort_summary.router, prefix="/api", tags=["cohort-summary"])
 
 app.include_router(ping.router, prefix="/api", tags=["Health"])
 app.include_router(admin_router, prefix="/api", tags=["admin"])
