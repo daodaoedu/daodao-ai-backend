@@ -220,6 +220,10 @@ jobs:
             set_env_var "POSTGRES_DB_PASSWORD"            "${{ secrets.POSTGRES_DB_PASSWORD }}"
             set_env_var "POSTGRES_DB_NAME"                "${{ secrets.POSTGRES_DB_NAME }}"
             set_env_var "API_SECRET_KEY"                  "${{ secrets.API_SECRET_KEY }}"
+            # LLM 呼叫追蹤（gatelane）；未設 secret 時為空值，tracing 自動停用
+            set_env_var "GATELANE_HOST"                   "${{ secrets.GATELANE_HOST }}"
+            set_env_var "GATELANE_PUBLIC_KEY"             "${{ secrets.GATELANE_PUBLIC_KEY }}"
+            set_env_var "GATELANE_SECRET_KEY"             "${{ secrets.GATELANE_SECRET_KEY }}"
             write_private_env_var() {
               local key="$1" value="$2" line found=0 temporary_file
               temporary_file="$(mktemp "${ENV_FILE}.XXXXXX")"

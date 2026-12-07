@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from src.logger import AppLogger
 from src.services.llm.client import LLMClient
+from src.services.llm.gatelane_tracer import trace_generation
 
 logger = AppLogger(__name__).get_logger()
 
@@ -103,6 +104,7 @@ class LoggingLLMClient:
             await asyncio.sleep(0.05)
 
         start_ms = time.monotonic()
+        start_ts = time.time()
         status = "success"
         error_message: Optional[str] = None
         output = ""
@@ -135,6 +137,20 @@ class LoggingLLMClient:
                     error_message=error_message,
                     prompt_chars=len(prompt),
                     output_chars=len(output),
+                )
+                trace_generation(
+                    context=self.context,
+                    user_id=self.user_id,
+                    backend_name=backend_name,
+                    model_name=self._model_name(),
+                    usage=usage,
+                    cost=cost,
+                    start_ts=start_ts,
+                    end_ts=time.time(),
+                    status=status,
+                    error_type=error_message,
+                    prompt=prompt,
+                    output=output,
                 )
             finally:
                 # Even malformed provider data that fails before log creation
@@ -229,6 +245,13 @@ class LoggingLLMClient:
             if guard.manager is not None:
                 guard.manager.__exit__(None, None, None)
 
+    def _model_name(self) -> Optional[str]:
+        """從 backend config 取得 model name。"""
+        try:
+            return self._client._backend.config.get("model")  # type: ignore[attr-defined]
+        except Exception:
+            return None
+
     def _write_log(
         self,
         backend_name: str,
@@ -248,12 +271,7 @@ class LoggingLLMClient:
         input_tokens = usage.get("input_tokens", 0) or 0
         output_tokens = usage.get("output_tokens", 0) or 0
 
-        # 從 backend config 取得 model name
-        model_name: Optional[str] = None
-        try:
-            model_name = self._client._backend.config.get("model")  # type: ignore[attr-defined]
-        except Exception:
-            pass
+        model_name = self._model_name()
 
         log_entry = AIQueryLog(
             request_id=uuid.uuid4(),
