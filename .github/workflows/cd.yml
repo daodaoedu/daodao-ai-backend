@@ -260,6 +260,9 @@ jobs:
             set_env_var "LLM_BACKEND__GEMINI__API_KEY"    "${{ secrets.LLM_BACKEND__GEMINI__API_KEY }}"
             set_env_var "LLM_BACKEND__ANTHROPIC__API_KEY" "${{ secrets.LLM_BACKEND__ANTHROPIC__API_KEY }}"
             set_env_var "LLM_BACKEND__GROQ__API_KEY"      "${{ secrets.LLM_BACKEND__GROQ__API_KEY }}"
+            # Cloudflare Workers AI（insight 預設 backend）；沿用 repo 既有的 Workers AI secrets
+            set_env_var "CLOUDFLARE_ACCOUNT_ID"           "${{ secrets.CLOUDFLARE_WORKERS_AI_ACCOUNT_ID }}"
+            set_env_var "LLM_BACKEND__CLOUDFLARE__API_KEY" "${{ secrets.CLOUDFLARE_WORKERS_AI_API_TOKEN }}"
             set_env_var "INSIGHT__LLM_BACKEND"            "${{ secrets.INSIGHT__LLM_BACKEND }}"
             set_env_var "INSIGHT__SCHEDULE_CRON"          "${{ secrets.INSIGHT__SCHEDULE_CRON }}"
 
