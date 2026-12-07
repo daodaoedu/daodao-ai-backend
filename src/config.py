@@ -150,7 +150,8 @@ _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
     },
     "cloudflare": {
         "url": "https://api.cloudflare.com/client/v4/accounts/PLACEHOLDER/ai/v1",
-        "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        # 與 quidproquo 相同；gatelane 有此模型的價格，可算出成本
+        "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
     },
     "nvidia": {
         "url": "https://integrate.api.nvidia.com/v1",

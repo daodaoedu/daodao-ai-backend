@@ -134,3 +134,10 @@ def test_post_swallows_network_errors(monkeypatch):
         host="https://gl.example", public_key="pk", secret_key="sk"
     )
     asyncio.run(gt._post(settings, {"batch": []}))
+
+
+def test_unknown_cost_is_left_for_gatelane_to_infer():
+    payload = gt.build_batch(
+        environment="production", capture_content=False, **_kwargs(cost=0.0)
+    )
+    assert "costDetails" not in payload["batch"][1]["body"]
