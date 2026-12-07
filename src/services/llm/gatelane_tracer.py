@@ -111,11 +111,13 @@ def build_batch(  # pylint: disable=too-many-arguments,too-many-locals
         "endTime": end,
         "model": model_name or backend_name,
         "usage": {"input": input_tokens, "output": output_tokens, "unit": "TOKENS"},
-        "costDetails": {"total": float(cost or 0.0)},
         "environment": environment,
         "metadata": metadata,
         "level": "ERROR" if status != "success" else "DEFAULT",
     }
+    if cost and cost > 0:
+        # backend 不知道價格時回 0：不送，讓 gatelane 依模型價格推算
+        generation["costDetails"] = {"total": float(cost)}
     if error_type:
         # 只送例外型別，不送訊息（訊息可能含金鑰或使用者內容）
         generation["statusMessage"] = error_type
