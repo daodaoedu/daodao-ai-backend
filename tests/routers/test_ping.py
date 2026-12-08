@@ -90,6 +90,21 @@ class TestHealth:
         assert parsed.status == "degraded"
         assert parsed.services["database"].status == "unhealthy"
 
+    def test_db_exception_text_not_exposed(self, client):
+        """#139：DB 探測丟例外時，公開 health 不回傳例外內容"""
+
+        def _boom(db):
+            raise RuntimeError("could not connect to server: host=10.0.0.5 password=pw")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("src.routers.ping.check_database", _boom)
+            resp = client.get("/api/v1/health")
+
+        assert resp.status_code == 200
+        assert "10.0.0.5" not in resp.text
+        assert "password" not in resp.text
+        assert resp.json()["services"]["database"]["status"] == "unhealthy"
+
     def test_no_internal_config_in_health(self, client):
         from src.schemas.health import ServiceStatus
 

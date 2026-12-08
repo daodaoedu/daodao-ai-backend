@@ -79,3 +79,51 @@ async def test_generate_failure_log_has_no_sdk_message(kind):
     assert "sk-LEAK-346" not in joined
     assert "FakeAuthError" in joined
     assert "401" in joined
+
+
+@pytest.mark.asyncio
+async def test_insight_scheduler_failure_log_has_no_sdk_message():
+    """backend 重新拋出的例外到排程層也不能把 SDK 訊息寫進 log"""
+    from src.services.insight import insight_scheduler
+
+    settings = MagicMock()
+    settings.insight.schedule_cron = "0 1 * * *"
+    settings.insight.llm_backend = "anthropic"
+    settings.llm_backend = {"anthropic": MagicMock(url="", model="m", api_key="k")}
+    # cache 為 MagicMock：try_acquire_lock 回傳 truthy，視為取得執行鎖
+    scheduler = insight_scheduler.InsightScheduler(settings, MagicMock(), MagicMock())
+    session = MagicMock()
+    scheduler._database.get_session.return_value.__enter__ = MagicMock(
+        return_value=session
+    )
+    scheduler._database.get_session.return_value.__exit__ = MagicMock(
+        return_value=False
+    )
+    practice = MagicMock(id=1)
+
+    async def _fail(*args, **kwargs):
+        raise FakeAuthError(SECRET)
+
+    capture = _Capture()
+    insight_scheduler.logger.addHandler(capture)
+    try:
+        with (
+            patch.object(
+                insight_scheduler.insight_service,
+                "get_pending_practices",
+                return_value=[practice],
+            ),
+            patch.object(
+                insight_scheduler.insight_service,
+                "generate_for_practice",
+                side_effect=_fail,
+            ),
+            patch.object(insight_scheduler, "LLMClient"),
+            patch.object(insight_scheduler, "LoggingLLMClient"),
+        ):
+            await scheduler._run_job()
+    finally:
+        insight_scheduler.logger.removeHandler(capture)
+    joined = "\n".join(capture.messages)
+    assert "sk-LEAK-346" not in joined
+    assert "FakeAuthError" in joined

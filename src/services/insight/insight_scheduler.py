@@ -10,6 +10,7 @@ from src.models.AIServiceConfig import AIServiceConfig
 from src.models.LLMModel import LLMModel
 from src.services.cache.client import CacheClient
 from src.services.insight import insight_service
+from src.services.llm.base import describe_provider_error
 from src.services.llm.client import LLMClient
 from src.services.llm.logging_client import LoggingLLMClient
 
@@ -180,7 +181,8 @@ class InsightScheduler:
                 except Exception as exc:
                     failed += 1
                     logger.error(
-                        f"[InsightScheduler] practice_id={practice.id} 失敗: {exc}"
+                        f"[InsightScheduler] practice_id={practice.id} 失敗: "
+                        f"{describe_provider_error(exc)}"
                     )
 
         logger.info(f"[InsightScheduler] 任務完成 — 成功: {total}, 失敗: {failed}")
