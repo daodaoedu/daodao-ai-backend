@@ -64,6 +64,7 @@ async def generate_feedback(
     background_tasks: BackgroundTasks,
     db: SessionDep,
     llm_client: LLMDep,
+    cache_client: CacheDep,
 ):
     """
     生成回饋
@@ -92,6 +93,7 @@ async def generate_feedback(
         llm_client,
         context,
         task_id,
+        cache_client,  # process_feedback 需要 cache 回寫狀態；原本漏傳，任務一跑就 TypeError（#112）
         db,
     )
 

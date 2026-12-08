@@ -8,9 +8,9 @@ Usage:
         raise HTTPException(429, f"Token quota exceeded: {e}")
 """
 
-from typing import Optional
+from typing import Dict, List, Optional
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from src.logger import AppLogger
@@ -61,6 +61,47 @@ def get_daily_usage(db: Session, user_id: int) -> int:
         {"user_id": user_id},
     ).fetchone()
     return int(row.used) if row else 0
+
+
+def get_monthly_usage_for_users(db: Session, user_ids: List[int]) -> Dict[int, int]:
+    """
+    多位使用者的當月 token 用量，一次查詢（admin 列表用，避免 N+1，#125）。
+    月份判斷與 get_monthly_usage 相同（statement_timestamp），避免兩處算法分歧（#240）。
+    """
+    if not user_ids:
+        return {}
+    rows = db.execute(
+        text(
+            """
+            SELECT user_id, COALESCE(SUM(total_tokens), 0) AS used
+            FROM ai_query_logs
+            WHERE user_id IN :user_ids
+              AND DATE_TRUNC('month', created_at AT TIME ZONE 'UTC')
+                  = DATE_TRUNC('month', statement_timestamp() AT TIME ZONE 'UTC')
+            GROUP BY user_id
+            """
+        ).bindparams(bindparam("user_ids", expanding=True)),
+        {"user_ids": list(user_ids)},
+    ).fetchall()
+    usage = {uid: 0 for uid in user_ids}
+    for row in rows:
+        usage[row.user_id] = int(row.used)
+    return usage
+
+
+def get_user_quotas(db: Session, user_ids: List[int]) -> Dict[int, UserTokenQuota]:
+    """多位使用者的永久預設 quota（quota_month IS NULL），一次查詢。"""
+    if not user_ids:
+        return {}
+    rows = (
+        db.query(UserTokenQuota)
+        .filter(
+            UserTokenQuota.user_id.in_(user_ids),
+            UserTokenQuota.quota_month.is_(None),
+        )
+        .all()
+    )
+    return {q.user_id: q for q in rows}
 
 
 def get_user_quota(db: Session, user_id: int) -> Optional[UserTokenQuota]:
