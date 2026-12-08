@@ -11,6 +11,7 @@ from src.models.User import User
 from src.models.UserProfile import UserProfile
 from src.services.practice.recommendation import recommand_practices
 from src.logger import AppLogger
+from src.utils.sql_like import LIKE_ESCAPE, contains_pattern, prefix_pattern
 
 logger = AppLogger(__name__).get_logger()
 
@@ -108,7 +109,10 @@ class PracticeService:
 
         interest_tags = []
         if unique_terms:
-            ilike_conditions = [Tag.name.ilike(f"%{term}%") for term in unique_terms]
+            ilike_conditions = [
+                Tag.name.ilike(contains_pattern(term), escape=LIKE_ESCAPE)
+                for term in unique_terms
+            ]
             interest_rows = (
                 db.query(Tag.name)
                 .join(EntityTag, EntityTag.tag_id == Tag.id)
@@ -138,7 +142,8 @@ class PracticeService:
           4. Practice.practice_action → 行動描述（長文，截取前 50 字）
           5. PracticeCheckIn.note    → checkin 筆記（長文，截取前 50 字）
         """
-        pattern = f"{prefix}%"
+        # 跳脫 % _：PostgreSQL LIKE 預設以反斜線為跳脫字元（#179）
+        pattern = prefix_pattern(prefix)
         results: list[dict] = []
         seen: set[str] = set()
 
@@ -271,7 +276,7 @@ class PracticeService:
 
         回傳格式：[{"text": "正念", "type": "tag"}, {"text": "每日10分鐘", "type": "title"}, ...]
         """
-        pattern = f"%{query}%"
+        pattern = contains_pattern(query)
         exclude = f"{query}"  # 排除 query 本身完全相符的結果
 
         # ── Step 1: 找所有符合 query 的 practice IDs（跨 5 個欄位）───────
@@ -402,7 +407,7 @@ class PracticeService:
     @staticmethod
     def _build_base_query(query, keyword):
         if keyword:
-            pattern = f"%{keyword}%"
+            pattern = contains_pattern(keyword)
 
             tag_exists = (
                 select(EntityTag.id)

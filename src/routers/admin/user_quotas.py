@@ -1,7 +1,6 @@
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import text
 
 from src.dependencies import AdminDep, SessionDep
 from src.models.User import User
@@ -12,25 +11,14 @@ from src.schemas.admin.user_quota import (
     UserQuotaUpsert,
     UserWithQuotaRead,
 )
+from src.services.quota_service import (
+    get_monthly_usage,
+    get_monthly_usage_for_users,
+    get_user_quotas,
+)
+from src.utils.sql_like import LIKE_ESCAPE, contains_pattern
 
 router = APIRouter()
-
-
-def _get_current_month_tokens(db, user_id: int) -> int:
-    """計算該 user 當月已使用的 total_tokens。"""
-    row = db.execute(
-        text(
-            """
-            SELECT COALESCE(SUM(total_tokens), 0) AS used
-            FROM ai_query_logs
-            WHERE user_id = :user_id
-              AND DATE_TRUNC('month', created_at AT TIME ZONE 'UTC')
-                  = DATE_TRUNC('month', NOW() AT TIME ZONE 'UTC')
-            """
-        ),
-        {"user_id": user_id},
-    ).fetchone()
-    return int(row.used) if row else 0
 
 
 @router.get("/users")
@@ -45,23 +33,25 @@ def list_users_with_quota(
     """列出所有用戶（含當月 token 使用量與配額）。"""
     query = db.query(User)
     if search:
+        # 跳脫 % _，搜尋字串只比對字面值（#116）
+        pattern = contains_pattern(search)
         query = query.filter(
-            User.nickname.ilike(f"%{search}%") | User.mongo_id.ilike(f"%{search}%")
+            User.nickname.ilike(pattern, escape=LIKE_ESCAPE)
+            | User.mongo_id.ilike(pattern, escape=LIKE_ESCAPE)
         )
 
     total = query.count()
     users = query.order_by(User.id.desc()).offset(offset).limit(limit).all()
 
+    # 配額與用量各一次批次查詢，不逐筆查（#125）
+    user_ids = [u.id for u in users]
+    quotas = get_user_quotas(db, user_ids)
+    usage = get_monthly_usage_for_users(db, user_ids)
+
     result = []
     for user in users:
-        quota = (
-            db.query(UserTokenQuota)
-            .filter(
-                UserTokenQuota.user_id == user.id, UserTokenQuota.quota_month.is_(None)
-            )
-            .first()
-        )
-        used = _get_current_month_tokens(db, user.id)
+        quota = quotas.get(user.id)
+        used = usage.get(user.id, 0)
         result.append(
             UserWithQuotaRead(
                 id=user.id,
@@ -103,7 +93,7 @@ def get_user_quota(
         .filter(UserTokenQuota.user_id == user_id, UserTokenQuota.quota_month.is_(None))
         .first()
     )
-    used = _get_current_month_tokens(db, user_id)
+    used = get_monthly_usage(db, user_id)
 
     return {
         "data": {
