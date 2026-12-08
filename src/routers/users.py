@@ -1,10 +1,16 @@
 import json
 from collections import defaultdict
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from typing import Optional
 from sqlalchemy import bindparam, text
 from src.dependencies import SessionDep, UserDep, CacheDep
 from src.logger import AppLogger
+from src.middleware.limiter import (
+    PRACTICE_COMPLETIONS_RATE_LIMIT,
+    PRACTICE_SUGGESTIONS_RATE_LIMIT,
+    PRACTICES_RATE_LIMIT,
+    limiter,
+)
 from src.models.User import User
 from src.response_template import api_response_decorator
 from src.schemas.pageInfo import APIResponse, CursorPaginationInfo
@@ -35,9 +41,11 @@ _EMPTY_SUGGESTIONS = {"popular_keywords": [], "interest_tags": []}
     """,
     response_model=APIResponse,
 )
+@limiter.limit(PRACTICE_SUGGESTIONS_RATE_LIMIT)
 @api_response_decorator
 @observe_api
 def get_practice_suggestions(
+    request: Request,
     db: SessionDep,
     current_user: UserDep,
     cache: CacheDep,
@@ -74,9 +82,11 @@ def get_practice_suggestions(
     """,
     response_model=APIResponse,
 )
+@limiter.limit(PRACTICE_COMPLETIONS_RATE_LIMIT)
 @api_response_decorator
 @observe_api
 def get_practice_completions(
+    request: Request,
     db: SessionDep,
     current_user: UserDep,
     cache: CacheDep,
@@ -114,9 +124,11 @@ def get_practice_completions(
     """,
     response_model=APIResponse,
 )
+@limiter.limit(PRACTICES_RATE_LIMIT)
 @api_response_decorator
 @observe_api
 def get_my_practices(
+    request: Request,
     db: SessionDep,
     current_user: UserDep,
     cache: CacheDep,

@@ -4,7 +4,7 @@ from google import genai
 from google.genai import types as genai_types
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend
+from src.services.llm.base import BaseLLMBackend, describe_provider_error
 
 logger = AppLogger(__name__).get_logger()
 
@@ -68,7 +68,7 @@ class GeminiBackend(BaseLLMBackend):
             cost = self._estimate_token_cost(input_tokens + output_tokens, 0.01)
             return output, cost, usage_dict, "gemini"
         except Exception as e:
-            logger.error(f"Gemini 呼叫失敗: {e}")
+            logger.error(f"Gemini 呼叫失敗: {describe_provider_error(e)}")
             raise
 
     async def check_health(self) -> bool:
@@ -80,5 +80,5 @@ class GeminiBackend(BaseLLMBackend):
             )
             return True
         except Exception as e:
-            logger.warning(f"Gemini 健康檢查失敗: {e}")
+            logger.warning(f"Gemini 健康檢查失敗: {describe_provider_error(e)}")
             return False

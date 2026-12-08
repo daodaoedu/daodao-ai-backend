@@ -6,11 +6,16 @@ from typing import Any, Callable, Coroutine, Dict
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
 
+from src.logger import AppLogger
 from src.schemas.api_response import (
     APIResponse,
     build_error_response,
     build_success_response,
 )
+
+logger = AppLogger(__name__).get_logger()
+
+INTERNAL_ERROR_MESSAGE = "發生未預期的錯誤，請稍後再試。"
 
 
 def api_response_decorator(func: Callable[..., Coroutine[Any, Any, Any]]):
@@ -65,10 +70,12 @@ def api_response_decorator(func: Callable[..., Coroutine[Any, Any, Any]]):
                     details={"status_code": e.status_code},
                 ),
             )
-        except Exception as e:
+        except Exception:  # pylint: disable=broad-exception-caught
+            # 例外內容（DB schema、LLM 供應商錯誤）只寫 server log，不回給呼叫端（#139）
+            logger.exception(f"Unhandled exception in {func.__qualname__}")
             return build_error_response(
                 code="INTERNAL_ERROR",
-                message=str(e),
+                message=INTERNAL_ERROR_MESSAGE,
             )
 
     return wrapper

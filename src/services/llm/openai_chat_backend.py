@@ -3,7 +3,7 @@ from typing import Any, Dict, Tuple
 from openai import AsyncOpenAI
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend
+from src.services.llm.base import BaseLLMBackend, describe_provider_error
 
 logger = AppLogger(__name__).get_logger()
 
@@ -50,7 +50,7 @@ class OpenAIChatBackend(BaseLLMBackend):
             cost = 0.0
             return output, cost, usage_dict, self._backend_name
         except Exception as e:
-            logger.error(f"{self._backend_name} 呼叫失敗: {e}")
+            logger.error(f"{self._backend_name} 呼叫失敗: {describe_provider_error(e)}")
             raise
 
     async def check_health(self) -> bool:
@@ -62,5 +62,7 @@ class OpenAIChatBackend(BaseLLMBackend):
             )
             return True
         except Exception as e:
-            logger.warning(f"{self._backend_name} 健康檢查失敗: {e}")
+            logger.warning(
+                f"{self._backend_name} 健康檢查失敗: {describe_provider_error(e)}"
+            )
             return False
