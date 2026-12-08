@@ -34,6 +34,26 @@ def test_http_error_preserves_status_headers_and_envelope(status):
     }
 
 
+def test_unexpected_exception_text_is_not_returned_to_caller():
+    """#139：未預期例外只回通用訊息，不把 DB／供應商錯誤內容回給呼叫端"""
+    app = FastAPI()
+    secret = 'relation "user_token_quotas" column api_key=sk-SECRET-139'
+
+    @app.get("/boom")
+    @api_response_decorator
+    async def boom():
+        raise RuntimeError(secret)
+
+    response = TestClient(app).get("/boom")
+    body = response.json()
+    assert body["success"] is False
+    assert body["error"]["code"] == "INTERNAL_ERROR"
+    assert "sk-SECRET-139" not in response.text
+    assert "user_token_quotas" not in response.text
+    assert body["error"]["message"]
+    assert "RuntimeError" not in response.text
+
+
 def test_success_still_returns_data_and_metadata():
     app = FastAPI()
 

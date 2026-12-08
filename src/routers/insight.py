@@ -1,11 +1,12 @@
 import json
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
 from src.dependencies import CacheDep, SessionDep, UserDep
 from src.logger import AppLogger
+from src.middleware.limiter import INSIGHTS_RATE_LIMIT, limiter
 from src.models.Practice import Practice, PracticeStatus
 from src.models.User import User
 from src.response_template import api_response_decorator
@@ -28,8 +29,10 @@ INSIGHTS_TTL = 300  # 5 分鐘快取
     """,
     response_model=APIResponse,
 )
+@limiter.limit(INSIGHTS_RATE_LIMIT)
 @api_response_decorator
 def get_my_insights(
+    request: Request,
     db: SessionDep,
     current_user: UserDep,
     cache: CacheDep,
