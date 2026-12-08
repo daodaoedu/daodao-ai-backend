@@ -43,15 +43,16 @@ def _format_entry(entry: CohortSummaryEntry) -> str | None:
     try:
         text = GuardrailLayer.sanitize_user_input(_clean(entry.text))
         practice = GuardrailLayer.sanitize_user_input(_clean(entry.practice))
+        participant = GuardrailLayer.sanitize_user_input(_clean(entry.participant))
+        entry_date = GuardrailLayer.sanitize_user_input(_clean(entry.date))
     except GuardrailViolationError:
         return None
     kind = "留言" if entry.kind == "comment" else "打卡"
-    mood = f"，心情：{MOOD_LABELS.get(entry.mood, entry.mood)}" if entry.mood else ""
+    # mood 只接受白名單；未知值不放進 prompt（#347）
+    mood_label = MOOD_LABELS.get(entry.mood) if entry.mood else None
+    mood = f"，心情：{mood_label}" if mood_label else ""
     practice_part = f"／{practice}" if practice else ""
-    return (
-        f"- [{_clean(entry.date)}] {_clean(entry.participant)}{practice_part}"
-        f"（{kind}{mood}）：{text}"
-    )
+    return f"- [{entry_date}] {participant}{practice_part}（{kind}{mood}）：{text}"
 
 
 def _build_prompt(req: GenerateCohortSummaryRequest) -> str:
