@@ -159,6 +159,37 @@ def test_feedback_error_status_does_not_expose_exception_text():
     assert db.rolled_back is True
 
 
+def test_generate_endpoint_background_task_completes():
+    """#112：從 router 觸發的背景任務要能跑完（原本少傳 cache，一跑就 TypeError）"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.dependencies import (
+        get_cache_client,
+        get_current_user,
+        get_db_session,
+        get_llm_client,
+    )
+    from src.routers import feedback as feedback_router
+
+    app = FastAPI()
+    app.include_router(feedback_router.router, prefix="/api")
+    cache, db, llm = _FakeCache(), _FakeDB(), _FakeLLM({"input_tokens": 1})
+    app.dependency_overrides[get_current_user] = lambda: "user-ext-1"
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[get_llm_client] = lambda: llm
+    app.dependency_overrides[get_cache_client] = lambda: cache
+
+    with patch.object(
+        feedback_router, "prepare_feedback_context", return_value="本週回顧內容"
+    ):
+        res = TestClient(app).post("/api/v1/feedback/generate", json={"reviewId": 1})
+
+    assert res.status_code == 200
+    task_id = res.json()["feedbackId"]
+    assert cache.writes[f"feedback:{task_id}"][-1]["status"] == "done"
+
+
 # ── #349 ─────────────────────────────────────────────────────
 
 
