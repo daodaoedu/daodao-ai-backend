@@ -2,8 +2,11 @@ from fastapi import APIRouter, Request
 
 from src.auto_metrics import observe_api
 from src.dependencies import SessionDep, SettingsDep
+from src.logger import AppLogger
 from src.schemas.health import HealthResponse, ServiceStatus
 from src.services.health_service import check_database
+
+logger = AppLogger(__name__).get_logger()
 
 router = APIRouter(prefix="/v1")
 
@@ -36,8 +39,12 @@ async def health_check(
         services["database"] = check_database(db)
         if services["database"].status != "healthy":
             overall_status = "degraded"
-    except Exception as e:
-        services["database"] = ServiceStatus(status="unhealthy", message=str(e))
+    except Exception:  # pylint: disable=broad-exception-caught
+        # 公開端點：例外內容（連線字串、主機、SQL）只寫 server log（#139）
+        logger.exception("Health check: database probe failed")
+        services["database"] = ServiceStatus(
+            status="unhealthy", message="database check failed"
+        )
         overall_status = "degraded"
 
     return HealthResponse(

@@ -3,7 +3,7 @@ from typing import Any, Dict, Tuple
 from anthropic import AsyncAnthropic
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend
+from src.services.llm.base import BaseLLMBackend, describe_provider_error
 
 logger = AppLogger(__name__).get_logger()
 
@@ -47,7 +47,7 @@ class AnthropicBackend(BaseLLMBackend):
             cost = self._calc_cost(usage_dict)
             return output, cost, usage_dict, "anthropic"
         except Exception as e:
-            logger.error(f"Anthropic 呼叫失敗: {e}")
+            logger.error(f"Anthropic 呼叫失敗: {describe_provider_error(e)}")
             raise
 
     async def check_health(self) -> bool:
@@ -59,7 +59,7 @@ class AnthropicBackend(BaseLLMBackend):
             )
             return True
         except Exception as e:
-            logger.warning(f"Anthropic 健康檢查失敗: {e}")
+            logger.warning(f"Anthropic 健康檢查失敗: {describe_provider_error(e)}")
             return False
 
     def _calc_cost(self, usage: dict) -> float:

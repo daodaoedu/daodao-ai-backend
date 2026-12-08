@@ -2,6 +2,19 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, Tuple
 
 
+def describe_provider_error(exc: BaseException) -> str:
+    """
+    供 log 使用的供應商錯誤摘要：只留例外類型與 HTTP 狀態碼。
+    SDK 的錯誤訊息可能帶 API key 片段或請求內容，不寫進 log（#346）。
+    """
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return f"{type(exc).__name__} status={status}"
+    return type(exc).__name__
+
+
 class BaseLLMBackend(ABC):
     """所有 LLM backend 的抽象基底類別"""
 
