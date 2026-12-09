@@ -21,6 +21,7 @@ from src.services.insight.insight_service import (
     _analyze_checkins,
     _build_prompt,
     get_checkins_for_practice,
+    llm_profile,
 )
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
@@ -143,31 +144,10 @@ def _prepare_insight(
             system_prompt_override=system_prompt_override,
         )
 
-        # 10. 組 user_profile_used
-        user_profile_used = {}
-        if user:
-            for field in (
-                "nickname",
-                "personal_slogan",
-                "professional_field",
-                "custom_position",
-                "education_stage",
-            ):
-                val = getattr(user, field, None)
-                if val is not None:
-                    user_profile_used[field] = val
-            if user.tag_list:
-                user_profile_used["tag_list"] = user.tag_list
-            if user.birth_date:
-                from datetime import date as _date
-
-                age = (_date.today() - user.birth_date).days // 365
-                bracket = (age // 5) * 5
-                user_profile_used["age_range"] = f"{bracket}-{bracket + 4} 歲"
-            if user.basic_info and user.basic_info.self_introduction:
-                user_profile_used["self_introduction"] = (
-                    user.basic_info.self_introduction.strip()
-                )
+        # 10. 組 user_profile_used：與實際送進 prompt 的欄位一致（allowlist，#140）
+        user_profile_used = (
+            llm_profile(user) if (user and body.include_user_profile) else {}
+        )
 
         return (
             prompt,

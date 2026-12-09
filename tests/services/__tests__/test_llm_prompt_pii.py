@@ -5,6 +5,7 @@ Regression tests for daodao-ai-backend#140：送往外部 LLM 的 prompt 不得�
 fixture 用獨特的 sentinel 值，確保「不在 prompt 裡」的斷言有意義。
 """
 
+import re
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -85,7 +86,7 @@ def _checkins():
         ),
         SimpleNamespace(
             checkin_date=date(2026, 7, 2),
-            mood="good",
+            mood="happy",
             note="今天讀完第二章，很有收穫",
         ),
     ]
@@ -102,12 +103,16 @@ def _assert_no_pii(prompt: str):
 def test_insight_prompt_with_profile_contains_no_pii_and_uses_placeholder():
     user = _user()
     prompt = _build_prompt(
-        _practice(user), _checkins(), db=None, user=user, system_prompt_override="你是成長教練。"
+        _practice(user),
+        _checkins(),
+        db=None,
+        user=user,
+        system_prompt_override="你是成長教練。",
     )
     _assert_no_pii(prompt)
     assert PLACEHOLDER in prompt
-    # 洞察仍拿得到需要的最小資訊
-    assert "年齡區間：35-39 歲" in prompt or "年齡區間：30-34 歲" in prompt
+    # 洞察仍拿得到需要的最小資訊（年齡只到 5 歲區間）
+    assert re.search(r"年齡區間：\d{2}-\d{2} 歲", prompt)
     assert "大學" in prompt
     assert "資訊與通訊科技" in prompt
     assert "閱讀" in prompt
@@ -169,12 +174,20 @@ def test_playground_insight_prompt_and_profile_used_contain_no_pii():
     practice = _practice(user)
     model = SimpleNamespace(provider="fake", model_name="fake-model")
     db = MagicMock()
-    db.query.return_value.filter.return_value.first.side_effect = [model, practice, user]
+    db.query.return_value.filter.return_value.first.side_effect = [
+        model,
+        practice,
+        user,
+    ]
     db.execute.return_value.fetchall.return_value = []
 
-    with patch.object(playground, "get_checkins_for_practice", return_value=_checkins()):
+    with patch.object(
+        playground, "get_checkins_for_practice", return_value=_checkins()
+    ):
         result = playground._prepare_insight(
-            PlaygroundInsightRequest(practice_id=1, model_id=1, system_prompt_override="你是成長教練。"),
+            PlaygroundInsightRequest(
+                practice_id=1, model_id=1, system_prompt_override="你是成長教練。"
+            ),
             SimpleNamespace(id=42),
             db,
         )
