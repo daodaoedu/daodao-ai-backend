@@ -53,7 +53,8 @@ def sessions(request):
                 CREATE TABLE user_token_quotas (
                     id serial PRIMARY KEY, user_id integer NOT NULL,
                     monthly_token_limit integer NOT NULL,
-                    daily_token_limit integer, quota_month integer,
+                    daily_token_limit integer NOT NULL DEFAULT 100000,
+                    quota_month integer,
                     created_at timestamptz DEFAULT now() NOT NULL,
                     updated_at timestamptz
                 );

@@ -10,7 +10,6 @@ loopback PostgreSQL database. Only a random schema is created and removed.
 
 import asyncio
 import os
-from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
@@ -250,9 +249,7 @@ def test_admin_upsert_with_blank_daily_limit_keeps_existing_daily_limit(db):
     db.session.commit()
     _upsert(db.session, 1, monthly_token_limit=500, daily_token_limit=5000)
 
-    response = _upsert(
-        db.session, 1, monthly_token_limit=800, daily_token_limit=None
-    )
+    response = _upsert(db.session, 1, monthly_token_limit=800, daily_token_limit=None)
 
     assert response["data"]["daily_token_limit"] == 5000
     assert tuple(_stored_limits(db.session, 1)) == (800, 5000)

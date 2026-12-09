@@ -162,7 +162,7 @@ def check_user_quota(db: Session, user_id: int) -> None:
     檢查使用者是否超過 token quota。
     - 無設定 quota → 直接 return（不限制）
     - 月用量 >= monthly_token_limit → raise QuotaExceededError("monthly", ...)
-    - daily_token_limit 不為 NULL 且 日用量 >= limit → raise QuotaExceededError("daily", ...)
+    - 日用量 >= daily_token_limit → raise QuotaExceededError("daily", ...)
     """
     quota = get_user_quota(db, user_id)
     if quota is None:
@@ -172,7 +172,7 @@ def check_user_quota(db: Session, user_id: int) -> None:
     if monthly_used >= quota.monthly_token_limit:
         raise QuotaExceededError("monthly", monthly_used, quota.monthly_token_limit)
 
-    if quota.daily_token_limit is not None:
-        daily_used = get_daily_usage(db, user_id)
-        if daily_used >= quota.daily_token_limit:
-            raise QuotaExceededError("daily", daily_used, quota.daily_token_limit)
+    # daily_token_limit 在 DB 是 NOT NULL（daodao-storage#179），每列都有日上限
+    daily_used = get_daily_usage(db, user_id)
+    if daily_used >= quota.daily_token_limit:
+        raise QuotaExceededError("daily", daily_used, quota.daily_token_limit)
