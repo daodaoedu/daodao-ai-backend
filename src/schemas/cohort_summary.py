@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 
 class CohortSummaryCohort(BaseModel):
@@ -35,6 +35,9 @@ class GenerateCohortSummaryRequest(BaseModel):
     # 組織自帶 key：provider + apiKey 一起給才會用；否則走平台預設 backend
     provider: Optional[str] = Field(default=None, max_length=40)
     apiKey: Optional[str] = Field(default=None, min_length=8, max_length=512)
+    # 代為操作的使用者（daodao-server 的 users.id）。只在 X-Service-Token 驗證通過後
+    # 採信；daodao-server 在呼叫前已用 assertCoach 確認此人有權看這個場次（#239）。
+    userId: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
 
     @model_validator(mode="after")
     def _provider_and_key_together(self) -> "GenerateCohortSummaryRequest":

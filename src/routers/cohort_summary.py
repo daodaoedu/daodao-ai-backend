@@ -129,9 +129,20 @@ async def generate_cohort_summary(
     settings: SettingsDep,
     _service: str = Depends(require_service_caller),
 ):
-    """依場次打卡與留言產生成果摘要（繁體中文，三段）。僅限 daodao-server 服務間呼叫。"""
-    if current_user is None:
-        raise HTTPException(status_code=401, detail="未通過身份驗證")
+    """依場次打卡與留言產生成果摘要（繁體中文，三段）。僅限 daodao-server 服務間呼叫。
+
+    認證語意（#239）：
+    - 403：沒有正確的 X-Service-Token（呼叫端不是 daodao-server），body 的 userId 一律不採信
+    - 401：服務已認證，但沒有指定代為操作的使用者（body 沒有 userId，也沒有有效 JWT）
+    - 使用者身份優先用 body userId（服務 token 已證明呼叫端可信，場次權限由 server
+      在呼叫前以 assertCoach 檢查）；舊版 server 只轉發 JWT，仍接受
+    """
+    acting_user = str(req.userId) if req.userId is not None else current_user
+    if acting_user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="缺少代為操作的使用者：請在 body 帶 userId（或有效的使用者 JWT）",
+        )
 
     try:
         prompt = _build_prompt(req)
