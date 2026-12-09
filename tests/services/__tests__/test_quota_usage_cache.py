@@ -184,9 +184,7 @@ def test_over_quota_user_stays_blocked_on_every_cached_check(env, kind):
 
 
 @pytest.mark.parametrize("kind", ["monthly", "daily"])
-def test_usage_recorded_by_this_process_blocks_next_call_without_waiting_ttl(
-    env, kind
-):
+def test_usage_recorded_by_this_process_blocks_next_call_without_waiting_ttl(env, kind):
     if kind == "monthly":
         _set_quota(env, monthly=100)
     else:
