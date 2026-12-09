@@ -48,6 +48,11 @@ def test_known_identifiers_are_replaced_case_insensitively():
     assert masked.count("這位學習者") == 2
 
 
+def test_latin_identifier_is_only_replaced_as_a_whole_word():
+    masked = mask_pii("an 說 plan 要 Ann 一起做，AN 也來", ["an"])
+    assert masked == "這位學習者 說 plan 要 Ann 一起做，這位學習者 也來"
+
+
 def test_single_character_identifier_is_not_used_to_mask():
     # 單字暱稱（例如「島」）會把一般字詞一起換掉，不拿來遮罩
     assert mask_pii("島嶼生活", ["島"]) == "島嶼生活"

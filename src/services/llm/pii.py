@@ -105,9 +105,11 @@ def mask_pii(text: Optional[str], identifiers: Iterable[Optional[str]] = ()) -> 
         reverse=True,
     )
     for name in names:
-        masked = re.sub(
-            re.escape(name), LEARNER_PLACEHOLDER, masked, flags=re.IGNORECASE
-        )
+        pattern = re.escape(name)
+        if name.isascii():
+            # 英數暱稱只換完整的詞，避免暱稱「an」把 plan 換掉；中文沒有詞界，整段比對
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+        masked = re.sub(pattern, LEARNER_PLACEHOLDER, masked, flags=re.IGNORECASE)
     return masked
 
 
