@@ -23,7 +23,6 @@ import src.models  # noqa: F401  註冊所有 model，ORM flush 時才找得到 
 from src.models.AIQueryLog import AIQueryLog
 from src.models.Role import Role
 from src.models.User import User
-from src.models.UserTokenQuota import UserTokenQuota
 from src.routers.admin.user_quotas import (
     get_user_quota,
     list_users_with_quota,
