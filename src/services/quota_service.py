@@ -54,8 +54,9 @@ class _UsageCache:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: Dict[Tuple[int, str, str], Tuple[float, int]] = {}
-        # 每次 record／invalidate 都遞增；讀 DB 期間若有變動，讀到的舊值不寫回
-        self._generations: Dict[int, int] = {}
+        # 每次 record／invalidate 都遞增；讀 DB 期間若有變動，讀到的值不寫回
+        # （單一計數器：記憶體不隨使用者數成長，代價只是偶爾多讀一次 DB）
+        self._generation = 0
 
     def get(self, user_id: int, kind: str, period: str) -> Optional[int]:
         with self._lock:
@@ -69,15 +70,15 @@ class _UsageCache:
                 return None
             return used
 
-    def generation(self, user_id: int) -> int:
+    def generation(self) -> int:
         with self._lock:
-            return self._generations.get(user_id, 0)
+            return self._generation
 
     def store(
         self, user_id: int, kind: str, period: str, used: int, generation: int
     ) -> None:
         with self._lock:
-            if self._generations.get(user_id, 0) != generation:
+            if self._generation != generation:
                 return
             now = _monotonic()
             if len(self._entries) >= _USAGE_CACHE_PRUNE_SIZE:
@@ -91,21 +92,21 @@ class _UsageCache:
 
     def add(self, user_id: int, tokens: int) -> None:
         with self._lock:
-            self._generations[user_id] = self._generations.get(user_id, 0) + 1
+            self._generation += 1
             for key, (expires_at, used) in list(self._entries.items()):
                 if key[0] == user_id:
                     self._entries[key] = (expires_at, used + tokens)
 
     def invalidate(self, user_id: int) -> None:
         with self._lock:
-            self._generations[user_id] = self._generations.get(user_id, 0) + 1
+            self._generation += 1
             for key in [k for k in self._entries if k[0] == user_id]:
                 del self._entries[key]
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
-            self._generations.clear()
+            self._generation += 1
 
 
 _usage_cache = _UsageCache()
@@ -279,7 +280,7 @@ def _cached_usage(
     cached = _usage_cache.get(user_id, kind, period)
     if cached is not None:
         return cached
-    generation = _usage_cache.generation(user_id)
+    generation = _usage_cache.generation()
     used = load(db, user_id)
     _usage_cache.store(user_id, kind, period, used, generation)
     return used
