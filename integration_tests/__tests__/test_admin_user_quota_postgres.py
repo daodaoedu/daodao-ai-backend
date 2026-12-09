@@ -13,6 +13,7 @@ import os
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
@@ -281,9 +282,18 @@ def test_daily_limit_is_enforced_for_every_quota_row(db):
             "VALUES (1, 1000, 100)"
         )
     )
-    db.usage(1, 100)
+    db.usage(1, 99)
     db.session.commit()
+    check_user_quota(db.session, 1)  # 未達日上限：放行
 
+    db.usage(1, 1)
+    db.session.commit()
     with pytest.raises(QuotaExceededError) as exc:
         check_user_quota(db.session, 1)
     assert (exc.value.kind, exc.value.used, exc.value.limit) == ("daily", 100, 100)
+
+
+@pytest.mark.parametrize("daily", [0, -1])
+def test_admin_upsert_rejects_non_positive_daily_limit(daily):
+    with pytest.raises(ValidationError):
+        UserQuotaUpsert(monthly_token_limit=500, daily_token_limit=daily)
