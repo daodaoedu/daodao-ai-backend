@@ -103,11 +103,11 @@ def env(monkeypatch):
 
 
 def _set_quota(env, monthly, daily=None):
+    # daily_token_limit 不可為 NULL；沒指定時用模型預設（100000）
+    extra = {} if daily is None else {"daily_token_limit": daily}
     with env.sessions() as session:
         session.add(
-            UserTokenQuota(
-                user_id=USER_ID, monthly_token_limit=monthly, daily_token_limit=daily
-            )
+            UserTokenQuota(user_id=USER_ID, monthly_token_limit=monthly, **extra)
         )
         session.commit()
 

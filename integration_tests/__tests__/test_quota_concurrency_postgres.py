@@ -53,7 +53,8 @@ def sessions(request):
                 CREATE TABLE user_token_quotas (
                     id serial PRIMARY KEY, user_id integer NOT NULL,
                     monthly_token_limit integer NOT NULL,
-                    daily_token_limit integer, quota_month integer,
+                    daily_token_limit integer NOT NULL DEFAULT 100000,
+                    quota_month integer,
                     created_at timestamptz DEFAULT now() NOT NULL,
                     updated_at timestamptz
                 );
@@ -687,7 +688,10 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
         session.commit()
 
     async def generate(prompt, **_kwargs):
-        assert "QA profile" in prompt
+        # #140：個人資料只送 allowlist 欄位，自我介紹與暱稱不送外部 LLM
+        assert "QA profile" not in prompt
+        assert "稱呼：這位學習者" in prompt
+        assert "標籤：reading" in prompt
         return (
             "<think>reason</think>New insight",
             0.002,
@@ -723,8 +727,9 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
     assert data["insight"] == "New insight"
     assert data["thinking"] == "reason"
     assert data["model_used"] == "test/test-model"
-    assert data["user_profile_used"]["self_introduction"] == "QA profile"
-    assert data["user_profile_used"]["tag_list"] == ["reading"]
+    assert "self_introduction" not in data["user_profile_used"]
+    assert "nickname" not in data["user_profile_used"]
+    assert data["user_profile_used"]["interest_tags"] == "reading"
     assert data["saved"] is save
     with sessions() as session:
         assert session.get(Practice, 10).insight == (
@@ -1046,7 +1051,8 @@ def _count_usage_aggregations(engine):
     return statements
 
 
-def _set_limits(sessions, monthly, daily=None):
+def _set_limits(sessions, monthly, daily=100_000):
+    # daily_token_limit 是 NOT NULL；沒指定時用 DB 預設值 100000
     with sessions() as session:
         session.execute(
             text(
