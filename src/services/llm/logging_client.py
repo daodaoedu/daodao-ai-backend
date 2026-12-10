@@ -245,6 +245,13 @@ class LoggingLLMClient:
             if guard.manager is not None:
                 guard.manager.__exit__(None, None, None)
 
+    def _quota_user_id(self) -> Optional[int]:
+        """Numeric users.id used by quota checks; None when not attributable."""
+        try:
+            return int(self.user_id) if self.user_id is not None else None
+        except (TypeError, ValueError):
+            return None
+
     def _model_name(self) -> Optional[str]:
         """從 backend config 取得 model name。"""
         try:
@@ -267,6 +274,10 @@ class LoggingLLMClient:
         """Commit usage on the admission session, or an independent unbounded-call session."""
         # 延遲 import 避免循環依賴
         from src.models.AIQueryLog import AIQueryLog  # noqa: PLC0415
+        from src.services.quota_service import (  # noqa: PLC0415
+            invalidate_usage,
+            record_usage,
+        )
 
         input_tokens = usage.get("input_tokens", 0) or 0
         output_tokens = usage.get("output_tokens", 0) or 0
@@ -293,6 +304,7 @@ class LoggingLLMClient:
             service_config_id=self.service_config_id,
         )
 
+        quota_user_id = self._quota_user_id()
         try:
             manager = nullcontext(db) if db is not None else self._session_factory()
             with manager as session:
@@ -305,8 +317,14 @@ class LoggingLLMClient:
                     else func.current_timestamp()
                 )
                 session.add(log_entry)
+                # Commit releases the per-user advisory lock; count the usage in
+                # this process's quota cache first so the next admitted waiter
+                # here cannot read the pre-commit total (#127).
+                record_usage(quota_user_id, log_entry.total_tokens)
                 session.commit()
         except Exception as exc:
+            # Unknown whether the row landed: drop cached usage, re-read DB.
+            invalidate_usage(quota_user_id)
             if db is not None:
                 db.rollback()
             # Log write 失敗不可影響呼叫者

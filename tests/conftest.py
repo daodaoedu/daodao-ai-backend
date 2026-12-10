@@ -9,7 +9,16 @@ import pytest
 import redis
 
 from src.config import RedisSettings
+from src.services import quota_service
 from src.services.cache.client import CacheClient
+
+
+@pytest.fixture(autouse=True)
+def _isolated_quota_usage_cache():
+    """每個測試的 DB 都是新的；process 內的 quota 用量快取不可跨測試沿用（#127）。"""
+    quota_service.reset_usage_cache()
+    yield
+    quota_service.reset_usage_cache()
 
 
 @pytest.fixture
