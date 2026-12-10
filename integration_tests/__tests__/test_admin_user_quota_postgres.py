@@ -10,10 +10,10 @@ loopback PostgreSQL database. Only a random schema is created and removed.
 
 import asyncio
 import os
-from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
@@ -22,10 +22,38 @@ from sqlalchemy.schema import CreateTable
 
 import src.models  # noqa: F401  註冊所有 model，ORM flush 時才找得到 FK 對象
 from src.models.AIQueryLog import AIQueryLog
+from src.models.Role import Role
 from src.models.User import User
-from src.models.UserTokenQuota import UserTokenQuota
-from src.routers.admin.user_quotas import get_user_quota, list_users_with_quota
+from src.routers.admin.user_quotas import (
+    get_user_quota,
+    list_users_with_quota,
+    upsert_user_quota,
+)
+from src.schemas.admin.user_quota import UserQuotaUpsert
+from src.services.quota_service import (
+    QuotaExceededError,
+    check_user_quota,
+    seed_admin_quotas,
+)
 from src.utils.sql_like import contains_pattern
+
+# daodao-storage schema/733_create_table_user_token_quotas.sql（origin/dev）的欄位與約束；
+# FK 到 users 保留，schema 變更時要同步這段。
+USER_TOKEN_QUOTAS_STORAGE_DDL = """
+CREATE TABLE user_token_quotas (
+    id                     SERIAL      PRIMARY KEY,
+    user_id                INTEGER     NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    monthly_token_limit    INTEGER     NOT NULL DEFAULT 3000000,
+    daily_token_limit      INTEGER     NOT NULL DEFAULT 100000,
+    quota_month            INTEGER,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    daily_ai_request_limit INTEGER     NOT NULL DEFAULT 3,
+    updated_at             TIMESTAMPTZ,
+    CONSTRAINT uq_user_token_quotas_user_month UNIQUE (user_id, quota_month)
+);
+CREATE UNIQUE INDEX uq_user_token_quotas_user_permanent
+    ON user_token_quotas (user_id) WHERE quota_month IS NULL;
+"""
 
 
 @pytest.fixture
@@ -49,13 +77,16 @@ def db():
     )
     try:
         with engine.begin() as connection:
-            for table in (User.__table__, UserTokenQuota.__table__):
+            for table in (Role.__table__, User.__table__):
                 for column in table.columns:
                     if isinstance(column.type, SAEnum):
                         column.type.create(connection, checkfirst=True)
                 connection.execute(
                     CreateTable(table, include_foreign_key_constraints=[])
                 )
+            # 真實 schema 以 daodao-storage 為準，不用 ORM 建表：ORM 曾把 daily_token_limit
+            # 宣告成 nullable，用 ORM 建表的測試就看不到 NOT NULL 違規（daodao-storage#179）
+            connection.execute(text(USER_TOKEN_QUOTAS_STORAGE_DDL))
         AIQueryLog.__table__.create(engine)
         with Session(engine) as session:
             yield _Seeder(session)
@@ -180,3 +211,89 @@ def test_postgres_default_like_escape_matches_escape_helper(db, value, expected)
         {"value": value, "pattern": contains_pattern(term)},
     ).scalar()
     assert matched is expected
+
+
+# --- daodao-storage#179：daily_token_limit 在真實 schema 是 NOT NULL DEFAULT 100000 ---
+
+
+def _upsert(session, user_id, **body):
+    return asyncio.run(
+        upsert_user_quota(
+            user_id=user_id, body=UserQuotaUpsert(**body), admin=None, db=session
+        )
+    )
+
+
+def _stored_limits(session, user_id):
+    return session.execute(
+        text(
+            "SELECT monthly_token_limit, daily_token_limit FROM user_token_quotas "
+            "WHERE user_id = :uid AND quota_month IS NULL"
+        ),
+        {"uid": user_id},
+    ).one()
+
+
+def test_admin_upsert_without_daily_limit_creates_quota_with_storage_default(db):
+    db.user(1, "u1")
+    db.session.commit()
+
+    response = _upsert(db.session, 1, monthly_token_limit=500)
+
+    assert response["data"]["daily_token_limit"] == 100000
+    assert tuple(_stored_limits(db.session, 1)) == (500, 100000)
+
+
+def test_admin_upsert_with_blank_daily_limit_keeps_existing_daily_limit(db):
+    db.user(1, "u1")
+    db.session.commit()
+    _upsert(db.session, 1, monthly_token_limit=500, daily_token_limit=5000)
+
+    response = _upsert(db.session, 1, monthly_token_limit=800, daily_token_limit=None)
+
+    assert response["data"]["daily_token_limit"] == 5000
+    assert tuple(_stored_limits(db.session, 1)) == (800, 5000)
+
+
+def test_admin_upsert_saves_given_daily_limit(db):
+    db.user(1, "u1")
+    db.session.commit()
+
+    _upsert(db.session, 1, monthly_token_limit=500, daily_token_limit=7000)
+
+    assert tuple(_stored_limits(db.session, 1)) == (500, 7000)
+
+
+def test_seed_admin_quotas_creates_rows_on_storage_schema(db):
+    db.session.execute(text("INSERT INTO roles (id, name) VALUES (1, 'admin')"))
+    db.user(1, "admin-user")
+    db.session.commit()
+
+    seed_admin_quotas(db.session)
+
+    assert tuple(_stored_limits(db.session, 1)) == (100000, 100000)
+
+
+def test_daily_limit_is_enforced_for_every_quota_row(db):
+    db.user(1, "u1")
+    db.session.execute(
+        text(
+            "INSERT INTO user_token_quotas (user_id, monthly_token_limit, daily_token_limit) "
+            "VALUES (1, 1000, 100)"
+        )
+    )
+    db.usage(1, 99)
+    db.session.commit()
+    check_user_quota(db.session, 1)  # 未達日上限：放行
+
+    db.usage(1, 1)
+    db.session.commit()
+    with pytest.raises(QuotaExceededError) as exc:
+        check_user_quota(db.session, 1)
+    assert (exc.value.kind, exc.value.used, exc.value.limit) == ("daily", 100, 100)
+
+
+@pytest.mark.parametrize("daily", [0, -1])
+def test_admin_upsert_rejects_non_positive_daily_limit(daily):
+    with pytest.raises(ValidationError):
+        UserQuotaUpsert(monthly_token_limit=500, daily_token_limit=daily)
