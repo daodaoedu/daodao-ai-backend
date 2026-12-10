@@ -1,8 +1,11 @@
-from sqlalchemy import Column, ForeignKey, Index, Integer, UniqueConstraint
+from sqlalchemy import Column, ForeignKey, Index, Integer, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import TIMESTAMP
 from sqlalchemy.sql import func
 
 from src.models.base import Base
+
+# 與 daodao-storage user_token_quotas.daily_token_limit 的 DEFAULT 一致
+DEFAULT_DAILY_TOKEN_LIMIT = 100_000
 
 
 class UserTokenQuota(Base):
@@ -20,8 +23,14 @@ class UserTokenQuota(Base):
     # 每月 token 上限（input + output 加總）
     monthly_token_limit = Column(Integer, nullable=False, default=100000)
 
-    # 每日 token 上限；NULL = 不設每日上限
-    daily_token_limit = Column(Integer, nullable=True)
+    # 每日 token 上限；DB（daodao-storage schema/733）為 NOT NULL DEFAULT 100000。
+    # 不給值時套用相同預設；「不限制」= 沒有 quota 列，不是 NULL（daodao-storage#179）
+    daily_token_limit = Column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_DAILY_TOKEN_LIMIT,
+        server_default=text(str(DEFAULT_DAILY_TOKEN_LIMIT)),
+    )
 
     # 適用月份：YYYYMM 整數，如 202603；NULL = 用戶永久預設值
     quota_month = Column(Integer, nullable=True)

@@ -132,15 +132,16 @@ def upsert_user_quota(
 
     if quota:
         quota.monthly_token_limit = body.monthly_token_limit
-        quota.daily_token_limit = body.daily_token_limit
     else:
         quota = UserTokenQuota(
             user_id=user_id,
             monthly_token_limit=body.monthly_token_limit,
-            daily_token_limit=body.daily_token_limit,
             quota_month=body.quota_month,
         )
         db.add(quota)
+    # daily_token_limit 在 DB 是 NOT NULL：沒給值時更新保留原值、新建用模型預設（100000）
+    if body.daily_token_limit is not None:
+        quota.daily_token_limit = body.daily_token_limit
 
     db.commit()
     db.refresh(quota)

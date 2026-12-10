@@ -8,6 +8,7 @@ from src.middleware.limiter import limiter
 from src.models.User import User
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
 from src.services.llm.logging_client import LoggingLLMClient
+from src.services.llm.pii import LEARNER_PLACEHOLDER, mask_pii
 from src.services.quota_service import QuotaExceededError
 from src.schemas.encouragement import (
     GenerateEncouragementRequest,
@@ -25,18 +26,22 @@ router = APIRouter(
 
 
 def _build_prompt(req: GenerateEncouragementRequest) -> str:
-    title = GuardrailLayer.sanitize_user_input(req.practiceTitle)
-    mood = (
-        GuardrailLayer.sanitize_user_input(req.mood) if req.mood is not None else None
-    )
-    note = (
-        GuardrailLayer.sanitize_user_input(req.note) if req.note is not None else None
-    )
+    # 暱稱仍過 guardrail，但只用來遮罩其他欄位，不送外部 LLM（#140）
     nickname = (
         GuardrailLayer.sanitize_user_input(req.learnerNickname)
         if req.learnerNickname is not None
         else None
-    ) or "這位學員"
+    )
+    identifiers = [nickname] if nickname else []
+    title = mask_pii(GuardrailLayer.sanitize_user_input(req.practiceTitle), identifiers)
+    mood = (
+        GuardrailLayer.sanitize_user_input(req.mood) if req.mood is not None else None
+    )
+    note = (
+        mask_pii(GuardrailLayer.sanitize_user_input(req.note), identifiers)
+        if req.note is not None
+        else None
+    )
 
     mood_line = f"- 目前心情：{mood}" if mood else "- 目前心情：未填寫"
     if note:
@@ -47,7 +52,7 @@ def _build_prompt(req: GenerateEncouragementRequest) -> str:
     return f"""你是一位溫暖、細膩的學習教練，正在為學員撰寫一段鼓勵訊息。
 
 學員資訊：
-- 暱稱：{nickname}
+- 稱呼：{LEARNER_PLACEHOLDER}
 - 正在進行的練習：{title}
 {mood_line}
 {note_line}
