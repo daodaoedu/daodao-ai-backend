@@ -217,6 +217,29 @@ def test_injection_like_entry_is_skipped_and_data_is_delimited():
     assert "<資料>" in prompt and "</資料>" in prompt
 
 
+def test_participant_real_name_and_contact_details_are_not_sent_to_llm():
+    """#140：participant 只接受 server 給的「參與者 N」，文字內的 email／電話遮罩"""
+    payload = {
+        **PAYLOAD,
+        "entries": PAYLOAD["entries"]
+        + [
+            {
+                "participant": "REALNAME_SENTINEL_王大明",
+                "practice": "晨間書寫",
+                "date": "2026-07-04",
+                "kind": "checkin",
+                "text": "有問題寄 pii-sentinel-140@example.org 或打 0912-345-678",
+            }
+        ],
+    }
+    prompt = _build_prompt(GenerateCohortSummaryRequest(**payload))
+    assert "REALNAME_SENTINEL" not in prompt
+    assert "pii-sentinel-140@example.org" not in prompt
+    assert "0912-345-678" not in prompt
+    assert "參與者 1" in prompt
+    assert "有問題寄" in prompt
+
+
 def test_only_injection_entries_is_422():
     payload = {
         **PAYLOAD,

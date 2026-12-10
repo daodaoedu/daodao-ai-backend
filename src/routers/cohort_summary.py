@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from src.dependencies import SettingsDep, UserDep, require_service_caller
@@ -10,6 +12,7 @@ from src.schemas.cohort_summary import (
 )
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
+from src.services.llm.pii import mask_pii
 
 logger = AppLogger(__name__).get_logger()
 
@@ -31,6 +34,8 @@ MOOD_LABELS = {
 }
 # 單次 prompt 的資料量上限（字元），超過就從最舊的開始截，避免塞爆 context
 ENTRIES_CHAR_BUDGET = 24_000
+# daodao-server cohort-outcome.service.ts 的 alias()：`參與者 ${n}`
+_PARTICIPANT_ALIAS_RE = re.compile(r"參與者 \d{1,5}")
 
 
 def _clean(text: str) -> str:
@@ -41,9 +46,12 @@ def _clean(text: str) -> str:
 def _format_entry(entry: CohortSummaryEntry) -> str | None:
     """格式化一筆資料；命中 prompt injection 樣式的整筆略過（不讓一筆留言毀掉整份摘要）"""
     try:
-        text = GuardrailLayer.sanitize_user_input(_clean(entry.text))
-        practice = GuardrailLayer.sanitize_user_input(_clean(entry.practice))
+        text = mask_pii(GuardrailLayer.sanitize_user_input(_clean(entry.text)))
+        practice = mask_pii(GuardrailLayer.sanitize_user_input(_clean(entry.practice)))
         participant = GuardrailLayer.sanitize_user_input(_clean(entry.participant))
+        # server 送來的應是「參與者 N」代稱；其他值（例如真名）一律不送 LLM（#140）
+        if not _PARTICIPANT_ALIAS_RE.fullmatch(participant):
+            participant = "參與者"
         entry_date = GuardrailLayer.sanitize_user_input(_clean(entry.date))
     except GuardrailViolationError:
         return None

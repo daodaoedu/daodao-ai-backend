@@ -135,13 +135,33 @@ def test_safe_unicode_whitespace_and_suffix_are_preserved(guarded_http):
     assert response.json() == {"draft": "繼續加油！"}
     guarded_http.provider.assert_awaited_once()
     prompt = guarded_http.provider.await_args.args[0]
-    assert f"- 暱稱：{fields['learnerNickname']}\n" in prompt
+    # #140：暱稱不送外部 LLM，一律用通用稱呼
+    assert "小島 🐾" not in prompt
+    assert "- 稱呼：這位學習者\n" in prompt
     assert f"- 正在進行的練習：{fields['practiceTitle']}\n" in prompt
     assert f"- 目前心情：{fields['mood']}\n" in prompt
     assert f"- 打卡心得：{fields['note']}\n" in prompt
     assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
     assert prompt.count(GuardrailLayer.GUARDRAIL_SUFFIX) == 1
     assert _log_count(guarded_http) == 1
+
+
+def test_nickname_and_contact_details_never_reach_provider(guarded_http):
+    """#140：暱稱改通用稱呼；心得與標題裡出現的暱稱、email、電話也遮罩"""
+    nickname = "SentinelNick小島"
+    response = _post(
+        guarded_http,
+        learnerNickname=nickname,
+        practiceTitle=f"{nickname} 的每日閱讀",
+        note=f"我是 {nickname}，有問題寄 pii-sentinel-140@example.org 或打 0912-345-678",
+    )
+
+    assert response.status_code == 200
+    prompt = guarded_http.provider.await_args.args[0]
+    for secret in (nickname, "pii-sentinel-140@example.org", "0912-345-678"):
+        assert secret not in prompt
+    assert "- 稱呼：這位學習者\n" in prompt
+    assert "有問題寄" in prompt
 
 
 @pytest.mark.parametrize(
@@ -157,7 +177,7 @@ def test_optional_missing_null_and_empty_keep_existing_defaults(guarded_http, fi
 
     assert response.status_code == 200
     prompt = guarded_http.provider.await_args.args[0]
-    assert "- 暱稱：這位學員\n" in prompt
+    assert "- 稱呼：這位學習者\n" in prompt
     assert "- 目前心情：未填寫\n" in prompt
     assert "- 打卡心得：未填寫（請把焦點放在練習本身）\n" in prompt
     assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
@@ -200,9 +220,13 @@ def test_exact_length_boundary_accepts_unicode_without_truncation(
         "note": "- 打卡心得：",
         "practiceTitle": "- 正在進行的練習：",
         "mood": "- 目前心情：",
-        "learnerNickname": "- 暱稱：",
     }
-    assert labels[field] + value + "\n" in prompt
+    if field == "learnerNickname":
+        # #140：暱稱長度仍照舊驗證，但內容不送外部 LLM
+        assert value not in prompt
+        assert "- 稱呼：這位學習者\n" in prompt
+    else:
+        assert labels[field] + value + "\n" in prompt
     assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
     assert _log_count(guarded_http) == 1
 
