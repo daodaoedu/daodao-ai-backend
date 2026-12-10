@@ -1,6 +1,5 @@
 import re
 from collections import Counter
-from datetime import date
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,6 +13,13 @@ from src.models.User import User
 from src.services.admin.prompt_service import get_active_system_prompt
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer
+from src.services.llm.pii import (
+    LEARNER_PLACEHOLDER,
+    PROFILE_LABELS,
+    llm_safe_profile,
+    mask_pii,
+    user_identifiers,
+)
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -43,6 +49,14 @@ def _safe_field(value: str) -> bool:
         return True
     logger.warning("[InsightService] 使用者欄位命中 guardrail，已略過")
     return False
+
+
+def llm_profile(user: Optional[User]) -> dict[str, str]:
+    """
+    可以送給外部 LLM 的個人資料（allowlist 見 src/services/llm/pii.py）。
+    標籤是使用者自填，另外過 guardrail（#51）。admin playground 的 user_profile_used 也用這份。
+    """
+    return llm_safe_profile(user, tag_filter=_safe_field)
 
 
 def _load_system_prompt(
@@ -161,50 +175,34 @@ def _build_prompt(
         f"心情概況：{stats['mood_summary']}"
     )
 
+    # 自由文字裡可能出現使用者的暱稱或自訂 ID；排程路徑沒帶 user 時從 practice.user 取（#140）
+    identifiers = user_identifiers(
+        user if user is not None else getattr(practice, "user", None)
+    )
+
+    def _mask(value: str) -> str:
+        return mask_pii(value, identifiers)
+
     # ── 精選筆記 ──────────────────────────────────────────────
     if stats["notable_notes"]:
         note_lines = []
         for c in stats["notable_notes"]:
             date_str = str(c.checkin_date) if c.checkin_date else "未知日期"
             mood_str = c.mood or "未記錄"
-            safe_note = GuardrailLayer.sanitize_user_input(c.note.strip())
+            safe_note = _mask(GuardrailLayer.sanitize_user_input(c.note.strip()))
             note_lines.append(f"  - {date_str} | {mood_str} | 「{safe_note}」")
         notes_block = "精選打卡筆記（情緒最鮮明的紀錄）：\n" + "\n".join(note_lines)
     else:
         notes_block = "精選打卡筆記：（用戶未留下筆記，請根據統計數據生成洞察）"
 
     # ── 使用者個人資訊 ───────────────────────────────────────
+    # 只送 llm_profile 的 allowlist 欄位；暱稱以通用稱呼取代（#140）
     user_profile_block = ""
     if include_user_profile and user is not None:
-        profile_parts = []
-        # 使用者自填的個人資料欄位一律過 guardrail；命中的欄位略過，不讓整份洞察失敗（#51）
-        free_text_fields = [
-            ("暱稱", user.nickname),
-            ("個人格言", user.personal_slogan),
-            ("專業領域", user.professional_field),
-            ("職稱", user.custom_position),
-            ("學習階段", user.education_stage),
-        ]
-        for label, value in free_text_fields:
-            if value and _safe_field(value):
-                profile_parts.append(f"{label}：{_single_line(value)}")
-        if user.tag_list:
-            safe_tags = [
-                _single_line(t) for t in user.tag_list if t and _safe_field(str(t))
-            ]
-            if safe_tags:
-                profile_parts.append(f"標籤：{', '.join(safe_tags)}")
-        # birth_date → 年齡區間
-        if user.birth_date:
-            age = (date.today() - user.birth_date).days // 365
-            bracket = (age // 5) * 5
-            profile_parts.append(f"年齡區間：{bracket}-{bracket + 4} 歲")
-        # self_introduction (basic_info)
-        if user.basic_info and user.basic_info.self_introduction:
-            intro = user.basic_info.self_introduction.strip()
-            if intro and _safe_field(intro):
-                profile_parts.append(f"自我介紹：{intro}")
-        # preferences
+        profile_parts = [f"稱呼：{LEARNER_PLACEHOLDER}"]
+        for key, value in llm_profile(user).items():
+            profile_parts.append(f"{PROFILE_LABELS[key]}：{_single_line(value)}")
+        # preferences（選項名稱來自固定的 preference_options 表，不是使用者自填）
         if db is not None:
             rows = db.execute(
                 text(
@@ -232,12 +230,12 @@ def _build_prompt(
 
     if include_practice_info:
         safe_action = (
-            GuardrailLayer.sanitize_user_input(practice.practice_action)
+            _mask(GuardrailLayer.sanitize_user_input(practice.practice_action))
             if practice.practice_action
             else "（未填寫）"
         )
         sections.append(
-            f"實踐標題：{GuardrailLayer.sanitize_user_input(practice.title)}\n"
+            f"實踐標題：{_mask(GuardrailLayer.sanitize_user_input(practice.title))}\n"
             f"目標行動：{safe_action}\n"
             f"持續天數：{practice.duration_days or '未設定'} 天"
         )

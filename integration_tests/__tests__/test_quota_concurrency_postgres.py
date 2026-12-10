@@ -687,7 +687,10 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
         session.commit()
 
     async def generate(prompt, **_kwargs):
-        assert "QA profile" in prompt
+        # #140：個人資料只送 allowlist 欄位，自我介紹與暱稱不送外部 LLM
+        assert "QA profile" not in prompt
+        assert "稱呼：這位學習者" in prompt
+        assert "標籤：reading" in prompt
         return (
             "<think>reason</think>New insight",
             0.002,
@@ -723,8 +726,9 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
     assert data["insight"] == "New insight"
     assert data["thinking"] == "reason"
     assert data["model_used"] == "test/test-model"
-    assert data["user_profile_used"]["self_introduction"] == "QA profile"
-    assert data["user_profile_used"]["tag_list"] == ["reading"]
+    assert "self_introduction" not in data["user_profile_used"]
+    assert "nickname" not in data["user_profile_used"]
+    assert data["user_profile_used"]["interest_tags"] == "reading"
     assert data["saved"] is save
     with sessions() as session:
         assert session.get(Practice, 10).insight == (
