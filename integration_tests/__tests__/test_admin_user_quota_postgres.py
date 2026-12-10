@@ -33,6 +33,8 @@ from src.schemas.admin.user_quota import UserQuotaUpsert
 from src.services.quota_service import (
     QuotaExceededError,
     check_user_quota,
+    record_usage,
+    reset_usage_cache,
     seed_admin_quotas,
 )
 from src.utils.sql_like import contains_pattern
@@ -284,10 +286,12 @@ def test_daily_limit_is_enforced_for_every_quota_row(db):
     )
     db.usage(1, 99)
     db.session.commit()
+    reset_usage_cache()
     check_user_quota(db.session, 1)  # 未達日上限：放行
 
     db.usage(1, 1)
     db.session.commit()
+    record_usage(1, 1)  # 本程序寫入的用量立即進快取（#127），不必等 TTL
     with pytest.raises(QuotaExceededError) as exc:
         check_user_quota(db.session, 1)
     assert (exc.value.kind, exc.value.used, exc.value.limit) == ("daily", 100, 100)

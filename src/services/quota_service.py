@@ -8,7 +8,10 @@ Usage:
         raise HTTPException(429, f"Token quota exceeded: {e}")
 """
 
-from typing import Dict, List, Optional
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
@@ -19,6 +22,116 @@ from src.models.UserTokenQuota import UserTokenQuota
 logger = AppLogger(__name__).get_logger()
 
 DEFAULT_ADMIN_MONTHLY_TOKEN_LIMIT = 100_000
+
+# 用量快取存活秒數（#127）。也是「其他 worker／程序寫入的用量」最多晚多久被本程序看到；
+# 本程序自己記錄的用量會立即加進快取（record_usage），不受這個值影響。
+QUOTA_USAGE_CACHE_TTL_SECONDS = 5.0
+_USAGE_CACHE_PRUNE_SIZE = 4096
+
+
+def _wall_clock() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _period_keys(now: datetime) -> Dict[str, str]:
+    """與 get_*_usage 的 UTC DATE_TRUNC 期間對應；換日／換月就是新 key，不沿用舊值。"""
+    utc = now.astimezone(timezone.utc)
+    return {"monthly": utc.strftime("%Y-%m"), "daily": utc.strftime("%Y-%m-%d")}
+
+
+class _UsageCache:
+    """
+    Per-process 的 token 用量快取，key = (user_id, 'monthly'|'daily', 期間)。
+
+    只快取用量，不快取 quota 限額，也不快取「是否超額」的判斷：限額每次照查，
+    已超額的使用者在快取命中時一樣被擋。
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: Dict[Tuple[int, str, str], Tuple[float, int]] = {}
+        # 每次 record／invalidate 都遞增；讀 DB 期間若有變動，讀到的值不寫回
+        # （單一計數器：記憶體不隨使用者數成長，代價只是偶爾多讀一次 DB）
+        self._generation = 0
+
+    def get(self, user_id: int, kind: str, period: str) -> Optional[int]:
+        with self._lock:
+            key = (user_id, kind, period)
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            expires_at, used = entry
+            if _monotonic() >= expires_at:
+                del self._entries[key]
+                return None
+            return used
+
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def store(
+        self, user_id: int, kind: str, period: str, used: int, generation: int
+    ) -> None:
+        with self._lock:
+            if self._generation != generation:
+                return
+            now = _monotonic()
+            if len(self._entries) >= _USAGE_CACHE_PRUNE_SIZE:
+                expired = [k for k, (exp, _) in self._entries.items() if now >= exp]
+                for key in expired:
+                    del self._entries[key]
+            self._entries[(user_id, kind, period)] = (
+                now + QUOTA_USAGE_CACHE_TTL_SECONDS,
+                used,
+            )
+
+    def add(self, user_id: int, tokens: int) -> None:
+        with self._lock:
+            self._generation += 1
+            for key, (expires_at, used) in list(self._entries.items()):
+                if key[0] == user_id:
+                    self._entries[key] = (expires_at, used + tokens)
+
+    def invalidate(self, user_id: int) -> None:
+        with self._lock:
+            self._generation += 1
+            for key in [k for k in self._entries if k[0] == user_id]:
+                del self._entries[key]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._generation += 1
+
+
+_usage_cache = _UsageCache()
+
+
+def reset_usage_cache() -> None:
+    """清空用量快取（測試隔離用）。"""
+    _usage_cache.clear()
+
+
+def record_usage(user_id: Optional[int], tokens: Optional[int]) -> None:
+    """
+    本程序剛寫入（或即將 commit）的用量立即加進快取，下一次檢查不必等 TTL。
+    只加到已存在的期間項目；沒有快取的期間下次會從 DB 讀，DB 已含這筆。
+    """
+    if user_id is None or not tokens or tokens <= 0:
+        return
+    _usage_cache.add(int(user_id), int(tokens))
+
+
+def invalidate_usage(user_id: Optional[int]) -> None:
+    """用量寫入失敗等狀態不明時丟掉快取，下一次檢查回 DB。"""
+    if user_id is None:
+        return
+    _usage_cache.invalidate(int(user_id))
 
 
 class QuotaExceededError(Exception):
@@ -157,9 +270,27 @@ def seed_admin_quotas(db: Session) -> None:
         )
 
 
+def _cached_usage(
+    db: Session,
+    user_id: int,
+    kind: str,
+    period: str,
+    load: Callable[[Session, int], int],
+) -> int:
+    cached = _usage_cache.get(user_id, kind, period)
+    if cached is not None:
+        return cached
+    generation = _usage_cache.generation()
+    used = load(db, user_id)
+    _usage_cache.store(user_id, kind, period, used, generation)
+    return used
+
+
 def check_user_quota(db: Session, user_id: int) -> None:
     """
     檢查使用者是否超過 token quota。
+    月／日用量走 per-process 短 TTL 快取（#127）：本程序記錄的用量立即反映，
+    其他 worker 的用量最多晚 QUOTA_USAGE_CACHE_TTL_SECONDS 秒；限額每次照查。
     - 無設定 quota → 直接 return（不限制）
     - 月用量 >= monthly_token_limit → raise QuotaExceededError("monthly", ...)
     - 日用量 >= daily_token_limit → raise QuotaExceededError("daily", ...)
@@ -168,11 +299,14 @@ def check_user_quota(db: Session, user_id: int) -> None:
     if quota is None:
         return  # 未設定 quota = 不限制
 
-    monthly_used = get_monthly_usage(db, user_id)
+    periods = _period_keys(_wall_clock())
+    monthly_used = _cached_usage(
+        db, user_id, "monthly", periods["monthly"], get_monthly_usage
+    )
     if monthly_used >= quota.monthly_token_limit:
         raise QuotaExceededError("monthly", monthly_used, quota.monthly_token_limit)
 
     # daily_token_limit 在 DB 是 NOT NULL（daodao-storage#179），每列都有日上限
-    daily_used = get_daily_usage(db, user_id)
+    daily_used = _cached_usage(db, user_id, "daily", periods["daily"], get_daily_usage)
     if daily_used >= quota.daily_token_limit:
         raise QuotaExceededError("daily", daily_used, quota.daily_token_limit)
