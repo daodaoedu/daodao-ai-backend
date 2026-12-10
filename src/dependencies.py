@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from src.config import Settings, get_settings
 from src.db.interface_db import BaseDatabase
+from src.middleware.admin_csrf import ADMIN_SESSION_COOKIE_NAME
 from src.db.postgresql import PostgreSQLDatabase
 from src.models.Role import Role
 from src.models.User import User
@@ -156,7 +157,11 @@ def get_admin_user(
     if credentials is not None:
         token = credentials.credentials
     else:
-        token = request.cookies.get(get_auth_cookie_name())
+        # admin-ui 改用 daodao-server 發的 admin session Cookie（daodao-admin-ui#18），
+        # 沒有時才用過渡期的 f2e 共用 Cookie
+        token = request.cookies.get(ADMIN_SESSION_COOKIE_NAME) or request.cookies.get(
+            get_auth_cookie_name()
+        )
 
     if not token:
         raise HTTPException(
