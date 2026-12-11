@@ -985,7 +985,9 @@ async def test_no_quota_user_progresses_and_logs_while_guard_pool_is_saturated(
         return success()
 
     # encouragement 會帶 system 指示（#121）
-    async def unlimited_provider(_prompt, system=None):  # pylint: disable=unused-argument
+    async def unlimited_provider(
+        _prompt, system=None
+    ):  # pylint: disable=unused-argument
         unlimited_started.set()
         return success()
 
