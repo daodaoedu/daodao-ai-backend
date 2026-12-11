@@ -23,6 +23,7 @@ from src.services.insight.insight_service import (
     get_checkins_for_practice,
     llm_profile,
 )
+from src.services.llm.base import PromptParts
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
 from src.services.llm.logging_client import LoggingLLMClient
@@ -44,7 +45,7 @@ router = APIRouter()
 
 def _prepare_chat(
     body: PlaygroundChatRequest, admin: User, db: Session
-) -> tuple[str, str, str, str]:
+) -> tuple[PromptParts, str, str, str]:
     try:
         # 1. 查詢 LLM 模型
         model = db.query(LLMModel).filter(LLMModel.id == body.model_id).first()
@@ -71,20 +72,17 @@ def _prepare_chat(
             if sp:
                 system_content = sp.content
 
-        full_prompt = (
-            f"{system_content}\n\n---\n{safe_message}"
-            if system_content
-            else safe_message
-        )
+        # DB 的 system prompt 走 system 指示，使用者訊息走獨立 user 訊息，不拼接（#121）
+        prompt = PromptParts(system=system_content, user=safe_message)
 
-        return full_prompt, model.provider, model.model_name, str(admin.id)
+        return prompt, model.provider, model.model_name, str(admin.id)
     finally:
         db.close()
 
 
 def _prepare_insight(
     body: PlaygroundInsightRequest, admin: User, db: Session
-) -> tuple[str, str, str, str, int, dict, dict]:
+) -> tuple[PromptParts, str, str, str, int, dict, dict]:
     try:
         # 1. 查模型
         model = db.query(LLMModel).filter(LLMModel.id == body.model_id).first()
@@ -185,7 +183,7 @@ async def playground_chat(
     Playground：使用指定 LLM 模型與 system prompt 進行單次對話。
     每次呼叫都記錄到 ai_query_logs（context='playground'）。
     """
-    full_prompt, provider, model_name, user_id = await run_in_threadpool(
+    prompt, provider, model_name, user_id = await run_in_threadpool(
         _prepare_chat, body, admin, db
     )
     # SDK clients are constructed and used on the original request event loop.
@@ -213,7 +211,7 @@ async def playground_chat(
         if body.top_k is not None:
             generate_kwargs["top_k"] = body.top_k
         output, cost, usage, backend_name = await logging_client.generate(
-            full_prompt, **generate_kwargs
+            prompt.user, system=prompt.system or None, **generate_kwargs
         )
     except QuotaExceededError as e:
         kind_zh = "月" if e.kind == "monthly" else "日"
@@ -328,7 +326,7 @@ async def playground_insight(
         if body.top_k is not None:
             insight_kwargs["top_k"] = body.top_k
         output, cost, usage, _backend_name = await logging_client.generate(
-            prompt, **insight_kwargs
+            prompt.user, system=prompt.system, **insight_kwargs
         )
     except QuotaExceededError as e:
         kind_zh = "月" if e.kind == "monthly" else "日"
@@ -353,7 +351,8 @@ async def playground_insight(
         "data": {
             "insight": clean_output,
             "thinking": thinking or None,
-            "prompt_used": prompt,
+            # admin-ui 以字串顯示；分段標出實際送出的 system／user 兩則訊息
+            "prompt_used": f"[system]\n{prompt.system}\n\n[user]\n{prompt.user}",
             "checkin_stats": {
                 "total": stats["total"],
                 "max_streak": stats["max_streak"],

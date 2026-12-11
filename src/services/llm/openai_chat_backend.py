@@ -1,9 +1,13 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from openai import AsyncOpenAI
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend, describe_provider_error
+from src.services.llm.base import (
+    BaseLLMBackend,
+    build_messages,
+    describe_provider_error,
+)
 
 logger = AppLogger(__name__).get_logger()
 
@@ -26,13 +30,14 @@ class OpenAIChatBackend(BaseLLMBackend):
         )
 
     async def generate(
-        self, prompt: str, **kwargs
+        self, prompt: str, system: Optional[str] = None, **kwargs
     ) -> Tuple[str, float, Dict[str, Any], str]:
         top_p_val = kwargs.get("top_p")
         try:
             response = await self._client.chat.completions.create(
                 model=self.config["model"],
-                messages=[{"role": "user", "content": prompt}],
+                # system 指示與使用者內容分屬 system／user role（#121）
+                messages=build_messages(prompt, system),
                 max_tokens=kwargs.get("max_tokens", 600),
                 temperature=kwargs.get("temperature", 0.7),
                 **({"top_p": float(top_p_val)} if top_p_val is not None else {}),

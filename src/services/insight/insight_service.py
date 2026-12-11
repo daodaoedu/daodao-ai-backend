@@ -11,6 +11,7 @@ from src.models.Practice import Practice, PracticeStatus
 from src.models.PracticeCheckIn import PracticeCheckIn
 from src.models.User import User
 from src.services.admin.prompt_service import get_active_system_prompt
+from src.services.llm.base import PromptParts
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer
 from src.services.llm.pii import (
@@ -161,8 +162,12 @@ def _build_prompt(
     include_checkin_stats: bool = True,
     include_notable_notes: bool = True,
     system_prompt_override: Optional[str] = None,
-) -> str:
-    """組合洞察生成 prompt"""
+) -> PromptParts:
+    """
+    組合洞察生成 prompt。
+    system：DB／檔案管理的指示＋語言要求＋資料區塊聲明，不含任何使用者輸入；
+    user：<user_data> 區塊（使用者資料與實踐紀錄），以獨立 user 訊息送出（#121）。
+    """
     system = _load_system_prompt(db, override=system_prompt_override)
     stats = _analyze_checkins(checkins)
 
@@ -249,9 +254,12 @@ def _build_prompt(
     user_data = "\n\n".join(sections)
 
     lang_note = "\n\n【語言要求】請使用繁體中文（台灣用語）回覆，嚴禁使用簡體字。"
-    return (
-        f"{system}{lang_note}\n\n---\n{_USER_DATA_NOTICE}\n<user_data>\n"
-        f"{user_profile_block}以下是用戶的實踐資料：\n\n{user_data}\n</user_data>"
+    return PromptParts(
+        system=f"{system}{lang_note}\n\n{_USER_DATA_NOTICE}",
+        user=(
+            f"<user_data>\n{user_profile_block}以下是用戶的實踐資料：\n\n"
+            f"{user_data}\n</user_data>"
+        ),
     )
 
 
@@ -335,7 +343,9 @@ async def generate_for_practice(
     kwargs: dict = {"max_tokens": 2000}
     kwargs.update(generate_kwargs)
 
-    output, _cost, _usage, backend_name = await llm_client.generate(prompt, **kwargs)
+    output, _cost, _usage, backend_name = await llm_client.generate(
+        prompt.user, system=prompt.system, **kwargs
+    )
 
     # commit 前先存 id，避免 commit 後 ORM expired 物件存取 FK 欄位觸發 lazy reload
     pid = practice.id

@@ -141,8 +141,13 @@ def test_safe_unicode_whitespace_and_suffix_are_preserved(guarded_http):
     assert f"- 正在進行的練習：{fields['practiceTitle']}\n" in prompt
     assert f"- 目前心情：{fields['mood']}\n" in prompt
     assert f"- 打卡心得：{fields['note']}\n" in prompt
-    assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
-    assert prompt.count(GuardrailLayer.GUARDRAIL_SUFFIX) == 1
+    # #121：系統規則跟著 system 指示送，不混進使用者內容；學員內容不進 system
+    system = guarded_http.provider.await_args.kwargs["system"]
+    assert system.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
+    assert system.count(GuardrailLayer.GUARDRAIL_SUFFIX) == 1
+    assert GuardrailLayer.GUARDRAIL_SUFFIX not in prompt
+    for value in fields.values():
+        assert value.strip() not in system
     assert _log_count(guarded_http) == 1
 
 
@@ -180,7 +185,8 @@ def test_optional_missing_null_and_empty_keep_existing_defaults(guarded_http, fi
     assert "- 稱呼：這位學習者\n" in prompt
     assert "- 目前心情：未填寫\n" in prompt
     assert "- 打卡心得：未填寫（請把焦點放在練習本身）\n" in prompt
-    assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
+    system = guarded_http.provider.await_args.kwargs["system"]
+    assert system.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
     assert _log_count(guarded_http) == 1
 
 
@@ -227,7 +233,9 @@ def test_exact_length_boundary_accepts_unicode_without_truncation(
         assert "- 稱呼：這位學習者\n" in prompt
     else:
         assert labels[field] + value + "\n" in prompt
-    assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
+    system = guarded_http.provider.await_args.kwargs["system"]
+    assert value not in system
+    assert system.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
     assert _log_count(guarded_http) == 1
 
 

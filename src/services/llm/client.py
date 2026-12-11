@@ -93,12 +93,21 @@ class LLMClient:
     async def generate(
         self,
         prompt: str,
+        system: Optional[str] = None,
         **kwargs,
     ) -> Tuple[str, float, Dict[str, Any], str]:
         """
         呼叫 LLM 生成回應。
+        prompt 送進 user 訊息；system 有給時以供應商的 system 欄位／role 另外送（#121）。
+        帶使用者內容的呼叫端要把指示放 system、使用者內容放 prompt，不要拼成一段。
         回傳 (output, cost, usage, backend_name)
         """
         if self._enable_guardrail:
-            prompt = prompt + GuardrailLayer.GUARDRAIL_SUFFIX
+            # 系統規則屬於指示：有 system 就跟著 system 送，不混進使用者內容
+            if system:
+                system = system + GuardrailLayer.GUARDRAIL_SUFFIX
+            else:
+                prompt = prompt + GuardrailLayer.GUARDRAIL_SUFFIX
+        if system:
+            return await self._backend.generate(prompt, system=system, **kwargs)
         return await self._backend.generate(prompt, **kwargs)

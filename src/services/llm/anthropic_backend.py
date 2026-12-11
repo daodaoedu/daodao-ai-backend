@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from anthropic import AsyncAnthropic
 
@@ -21,10 +21,13 @@ class AnthropicBackend(BaseLLMBackend):
         )
 
     async def generate(
-        self, prompt: str, **kwargs
+        self, prompt: str, system: Optional[str] = None, **kwargs
     ) -> Tuple[str, float, Dict[str, Any], str]:
         max_tokens = kwargs.get("max_tokens", 1024)
         api_kwargs: dict = {}
+        if system:
+            # Messages API 的 system 是獨立欄位，不是 messages 裡的 role（#121）
+            api_kwargs["system"] = system
         if kwargs.get("temperature") is not None:
             api_kwargs["temperature"] = min(float(kwargs["temperature"]), 1.0)
         if kwargs.get("top_p") is not None:

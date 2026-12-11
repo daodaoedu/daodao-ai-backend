@@ -92,6 +92,11 @@ def _checkins():
     ]
 
 
+def _text(parts) -> str:
+    """#121 之後 builder 回傳 system／user 兩段；兩段都會送給 LLM，一起檢查"""
+    return parts.system + "\n" + parts.user
+
+
 def _assert_no_pii(prompt: str):
     leaked = [s for s in FORBIDDEN if s in prompt]
     assert leaked == [], f"prompt leaked: {leaked}"
@@ -102,12 +107,14 @@ def _assert_no_pii(prompt: str):
 
 def test_insight_prompt_with_profile_contains_no_pii_and_uses_placeholder():
     user = _user()
-    prompt = _build_prompt(
-        _practice(user),
-        _checkins(),
-        db=None,
-        user=user,
-        system_prompt_override="你是成長教練。",
+    prompt = _text(
+        _build_prompt(
+            _practice(user),
+            _checkins(),
+            db=None,
+            user=user,
+            system_prompt_override="你是成長教練。",
+        )
     )
     _assert_no_pii(prompt)
     assert PLACEHOLDER in prompt
@@ -121,8 +128,14 @@ def test_insight_prompt_with_profile_contains_no_pii_and_uses_placeholder():
 
 def test_unknown_profile_field_and_free_text_profile_fields_are_not_forwarded():
     user = _user(professional_field="FREE_TEXT_FIELD_SENTINEL 我在台北某醫院")
-    prompt = _build_prompt(
-        _practice(user), [], db=None, user=user, system_prompt_override="你是成長教練。"
+    prompt = _text(
+        _build_prompt(
+            _practice(user),
+            [],
+            db=None,
+            user=user,
+            system_prompt_override="你是成長教練。",
+        )
     )
     _assert_no_pii(prompt)
     assert "FREE_TEXT_FIELD_SENTINEL" not in prompt
@@ -131,8 +144,14 @@ def test_unknown_profile_field_and_free_text_profile_fields_are_not_forwarded():
 
 def test_tags_carrying_identifiers_are_dropped():
     user = _user(tag_list=["閱讀", NICKNAME, EMAIL, "x" * 80])
-    prompt = _build_prompt(
-        _practice(user), [], db=None, user=user, system_prompt_override="你是成長教練。"
+    prompt = _text(
+        _build_prompt(
+            _practice(user),
+            [],
+            db=None,
+            user=user,
+            system_prompt_override="你是成長教練。",
+        )
     )
     _assert_no_pii(prompt)
     assert "x" * 80 not in prompt
@@ -162,6 +181,7 @@ async def test_scheduled_insight_payload_sent_to_llm_masks_pii_in_free_text():
 
     sent = llm_client.generate.await_args.args[0]
     _assert_no_pii(sent)
+    _assert_no_pii(llm_client.generate.await_args.kwargs["system"])
     assert PLACEHOLDER in sent
     assert "今天讀完第二章，很有收穫" in sent
 
@@ -192,7 +212,7 @@ def test_playground_insight_prompt_and_profile_used_contain_no_pii():
             db,
         )
 
-    prompt, profile_used = result[0], result[6]
+    prompt, profile_used = _text(result[0]), result[6]
     _assert_no_pii(prompt)
     assert PLACEHOLDER in prompt
     _assert_no_pii(repr(profile_used))

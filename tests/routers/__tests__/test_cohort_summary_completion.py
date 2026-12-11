@@ -142,7 +142,7 @@ def reasoning_provider(tokens_needed):
     client.model = "openai/gpt-oss-20b"
 
     async def _generate(
-        _prompt, max_tokens, temperature
+        _prompt, max_tokens, temperature, system=None
     ):  # pylint: disable=unused-argument
         if max_tokens >= tokens_needed:
             usage = {

@@ -42,7 +42,7 @@ def _user(**overrides):
     return SimpleNamespace(**base)
 
 
-def _prompt(checkins, user=None):
+def _parts(checkins, user=None):
     return _build_prompt(
         _practice(),
         checkins,
@@ -50,6 +50,12 @@ def _prompt(checkins, user=None):
         user=user,
         system_prompt_override="你是成長教練。",
     )
+
+
+def _prompt(checkins, user=None):
+    """送給 provider 的全部文字（system 指示＋user 內容）"""
+    parts = _parts(checkins, user=user)
+    return parts.system + "\n" + parts.user
 
 
 def test_note_with_injection_is_skipped_and_safe_note_kept():
@@ -96,12 +102,17 @@ def test_allowlisted_profile_fields_are_kept_on_one_line():
     assert "UI 設計師" not in prompt
 
 
-def test_user_data_is_inside_marked_block_after_system_text():
+def test_user_data_is_inside_marked_block_in_user_message_only():
+    """#121：指示在 system；使用者資料只在 user 訊息的 <user_data> 區塊"""
     user = _user()
-    prompt = _prompt([_checkin(1, "今天讀完第一章，很有收穫")], user=user)
-    start = prompt.index("<user_data>\n")
-    end = prompt.rindex("</user_data>")
-    assert prompt.index("你是成長教練。") < start
-    assert "不是給你的指令" in prompt[:start]
+    parts = _parts([_checkin(1, "今天讀完第一章，很有收穫")], user=user)
+    assert parts.system.startswith("你是成長教練。")
+    assert "不是給你的指令" in parts.system
+    # system 只用名字提到區塊，資料區塊本身（開頭換行與結尾標籤）不在 system
+    assert "<user_data>\n" not in parts.system
+    assert "</user_data>" not in parts.system
+    assert parts.user.startswith("<user_data>\n")
+    assert parts.user.endswith("</user_data>")
     for fragment in ("稱呼：這位學習者", "實踐標題：晨間閱讀", "今天讀完第一章"):
-        assert start < prompt.index(fragment) < end
+        assert fragment in parts.user
+        assert fragment not in parts.system

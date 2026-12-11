@@ -1,10 +1,14 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from google import genai
 from google.genai import types as genai_types
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend, describe_provider_error
+from src.services.llm.base import (
+    BaseLLMBackend,
+    describe_provider_error,
+    merge_system_into_prompt,
+)
 
 logger = AppLogger(__name__).get_logger()
 
@@ -20,9 +24,18 @@ class GeminiBackend(BaseLLMBackend):
         )
 
     async def generate(
-        self, prompt: str, **kwargs
+        self, prompt: str, system: Optional[str] = None, **kwargs
     ) -> Tuple[str, float, Dict[str, Any], str]:
         gen_config: dict = {}
+        if system:
+            if self._supports_system_instruction():
+                # system 指示走 system_instruction，contents 只放使用者內容（#121）
+                gen_config["system_instruction"] = system
+            else:
+                # Gemini API 上的 Gemma 模型會拒絕 system_instruction
+                # （"Developer instruction is not enabled"），只能合成單一 user 訊息；
+                # 這條路徑沒有 role 邊界，靠呼叫端的 guardrail 與 <user_data> 區塊兜底
+                prompt = merge_system_into_prompt(prompt, system)
         if kwargs.get("max_tokens") is not None:
             gen_config["max_output_tokens"] = int(kwargs["max_tokens"])
         if kwargs.get("temperature") is not None:
@@ -50,7 +63,9 @@ class GeminiBackend(BaseLLMBackend):
             except (TypeError, AttributeError, ValueError):
                 input_tokens = 0
                 output_tokens = 0
-            estimated = self._estimate_tokens(prompt) + (output_tokens or 1)
+            estimated = self._estimate_tokens(
+                prompt + (gen_config.get("system_instruction") or "")
+            ) + (output_tokens or 1)
             finish_reason = None
             try:
                 if response.candidates:
@@ -70,6 +85,9 @@ class GeminiBackend(BaseLLMBackend):
         except Exception as e:
             logger.error(f"Gemini 呼叫失敗: {describe_provider_error(e)}")
             raise
+
+    def _supports_system_instruction(self) -> bool:
+        return not str(self.config.get("model", "")).lower().startswith("gemma")
 
     async def check_health(self) -> bool:
         try:
