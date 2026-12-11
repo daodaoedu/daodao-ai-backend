@@ -19,6 +19,7 @@ from src.services.insight.insight_service import (
     get_checkins_for_practice,
     get_pending_practices,
 )
+from src.services.llm.base import PromptParts
 
 
 # ─────────────────────────────────────────────────────────────
@@ -279,7 +280,7 @@ class TestGenerateForPractice:
             ),
             patch(
                 "src.services.insight.insight_service._build_prompt",
-                return_value="mocked prompt",
+                return_value=PromptParts(system="mocked system", user="mocked prompt"),
             ),
         ):
             result = await generate_for_practice(db, llm_client, practice)
@@ -311,7 +312,7 @@ class TestGenerateForPractice:
             ),
             patch(
                 "src.services.insight.insight_service._build_prompt",
-                return_value="mocked prompt",
+                return_value=PromptParts(system="mocked system", user="mocked prompt"),
             ),
         ):
             with pytest.raises(RuntimeError, match="API rate limit"):
@@ -341,7 +342,7 @@ class TestGenerateForPractice:
             ),
             patch(
                 "src.services.insight.insight_service._build_prompt",
-                return_value="prompt",
+                return_value=PromptParts(system="system", user="prompt"),
             ),
         ):
             result = await generate_for_practice(db, llm_client, practice)

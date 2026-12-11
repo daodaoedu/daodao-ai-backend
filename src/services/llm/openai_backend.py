@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from openai import AsyncOpenAI
 
@@ -20,9 +20,13 @@ class OpenAIBackend(BaseLLMBackend):
         )
 
     async def generate(
-        self, prompt: str, **kwargs
+        self, prompt: str, system: Optional[str] = None, **kwargs
     ) -> Tuple[str, float, Dict[str, Any], str]:
         api_kwargs: dict = {}
+        if system:
+            # Responses API 的 instructions 會成為 system/developer 訊息，
+            # input 只放使用者內容（#121）
+            api_kwargs["instructions"] = system
         if kwargs.get("temperature") is not None:
             api_kwargs["temperature"] = float(kwargs["temperature"])
         if kwargs.get("top_p") is not None:

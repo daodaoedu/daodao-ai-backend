@@ -104,8 +104,12 @@ def test_safe_metadata_normalization_and_optional_program(service, program):
     if program:
         expected += "（系列：自主 學習）"
     assert expected + "\n" in prompt
-    assert prompt.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
-    assert prompt.count(GuardrailLayer.GUARDRAIL_SUFFIX) == 1
+    # #121：系統規則跟著 system 指示送；場次名稱只在 user 訊息
+    system = generate.await_args.kwargs["system"]
+    assert system.endswith(GuardrailLayer.GUARDRAIL_SUFFIX)
+    assert system.count(GuardrailLayer.GUARDRAIL_SUFFIX) == 1
+    assert GuardrailLayer.GUARDRAIL_SUFFIX not in prompt
+    assert "夏季" not in system
     generate.assert_awaited_once()
 
 

@@ -1,4 +1,4 @@
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
@@ -16,7 +16,7 @@ class OllamaBackend(BaseLLMBackend):
         self._timeout = httpx.Timeout(300)
 
     async def generate(
-        self, prompt: str, **kwargs
+        self, prompt: str, system: Optional[str] = None, **kwargs
     ) -> Tuple[str, float, Dict[str, Any], str]:
         base = self.config["url"].rstrip("/")
         url = base if base.endswith("/api/generate") else f"{base}/api/generate"
@@ -34,6 +34,10 @@ class OllamaBackend(BaseLLMBackend):
             "stream": False,
             "options": options,
         }
+        if system:
+            # /api/generate 的 system 欄位會套進模型樣板的 system 段（覆蓋 Modelfile 預設），
+            # prompt 只放使用者內容（#121）
+            payload["system"] = system
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             try:
                 resp = await client.post(

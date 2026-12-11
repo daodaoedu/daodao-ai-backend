@@ -75,10 +75,12 @@ class LoggingLLMClient:
     async def generate(
         self,
         prompt: str,
+        system: Optional[str] = None,
         **kwargs,
     ) -> Tuple[str, float, Dict[str, Any], str]:
         """
         呼叫 LLM 並記錄查詢日誌。
+        system 原樣轉給 LLMClient.generate（系統指示與使用者內容分開送，#121）。
         回傳 (output, cost, usage, backend_name)，與 LLMClient.generate() 相同。
 
         若 user_id 不為 None，呼叫前先檢查 token quota。
@@ -111,6 +113,10 @@ class LoggingLLMClient:
         cost = 0.0
         usage: Dict[str, Any] = {}
         backend_name = self._client.backend
+        if system:
+            kwargs["system"] = system
+        # log／trace 記錄實際送出的全部文字量（指示＋使用者內容）
+        traced_prompt = f"{system}\n\n---\n{prompt}" if system else prompt
 
         try:
             output, cost, usage, backend_name = await self._client.generate(
@@ -135,7 +141,7 @@ class LoggingLLMClient:
                     latency_ms=latency_ms,
                     status=status,
                     error_message=error_message,
-                    prompt_chars=len(prompt),
+                    prompt_chars=len(traced_prompt),
                     output_chars=len(output),
                 )
                 trace_generation(
@@ -149,7 +155,7 @@ class LoggingLLMClient:
                     end_ts=time.time(),
                     status=status,
                     error_type=error_message,
-                    prompt=prompt,
+                    prompt=traced_prompt,
                     output=output,
                 )
             finally:

@@ -793,7 +793,8 @@ async def test_encouragement_identity_lookup_keeps_loop_live_when_pool_is_full(
     heartbeat = asyncio.Event()
     owners_started = []
 
-    async def generate(prompt):
+    # encouragement 會帶 system 指示（#121）
+    async def generate(prompt, system=None):  # pylint: disable=unused-argument
         if prompt.startswith("owner"):
             owners_started.append(prompt)
             if len(owners_started) == 2:
@@ -983,11 +984,14 @@ async def test_no_quota_user_progresses_and_logs_while_guard_pool_is_saturated(
         await release.wait()
         return success()
 
-    async def unlimited_provider(_prompt):
+    # encouragement 會帶 system 指示（#121）
+    async def unlimited_provider(
+        _prompt, system=None
+    ):  # pylint: disable=unused-argument
         unlimited_started.set()
         return success()
 
-    async def waiter_provider(_prompt):
+    async def waiter_provider(_prompt, system=None):  # pylint: disable=unused-argument
         pytest.fail(
             "configured waiter must not call provider while owner holds admission"
         )
