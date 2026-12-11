@@ -133,6 +133,20 @@ class InsightSettings(BaseConfigSettings):
     llm_backend: str = "cloudflare"
 
 
+# 供應商已下架、呼叫必定失敗的 (provider, model_name)。新增模型預設值或 DB 設定時對照這份清單；
+# 排程遇到 DB 設定指向這裡的模型會直接改用 settings.insight.llm_backend。
+# 來源：https://console.groq.com/docs/deprecations（2026-12-12 查核）
+DECOMMISSIONED_MODELS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("groq", "llama-3.3-70b-versatile"),  # 2026-08-16 下架，建議 gpt-oss-120b
+        ("groq", "llama-3.1-8b-instant"),  # 2026-08-16 下架，建議 openai/gpt-oss-20b
+        ("groq", "meta-llama/llama-4-scout-17b-16e-instruct"),  # 2026-07-17 下架
+        ("groq", "qwen/qwen3-32b"),  # 2026-07-17 下架
+        ("groq", "groq/compound"),  # 2026-09-21 下架
+        ("groq", "groq/compound-mini"),  # 2026-09-21 下架
+    }
+)
+
 _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
     "ollama": {"url": "http://ollama-dev:11434/api/generate", "model": "qwen2.5:1.5b"},
     "openai": {"url": "https://api.openai.com/v1/responses", "model": "gpt-4o"},

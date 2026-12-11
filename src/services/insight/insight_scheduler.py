@@ -3,7 +3,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from redis.exceptions import LockError
 
-from src.config import Settings
+from src.config import DECOMMISSIONED_MODELS, Settings
 from src.db.interface_db import BaseDatabase
 from src.logger import AppLogger
 from src.models.AIServiceConfig import AIServiceConfig
@@ -20,6 +20,33 @@ RUN_LOCK_KEY = "insight:scheduler:run-lock"
 # 鎖的存活上限：要比一次完整執行長，又要在持有的 process crash 後於下次排程（預設每日）前過期
 RUN_LOCK_TTL_SECONDS = 6 * 60 * 60
 
+# 供應商回這些錯誤碼代表模型已不存在／已下架，重試同一模型不會成功
+_MODEL_UNAVAILABLE_CODES = frozenset({"model_not_found", "model_decommissioned"})
+
+
+def _is_model_unavailable(exc: BaseException) -> bool:
+    """404 或 model_not_found／model_decommissioned：模型本身不能用，不是暫時性錯誤（429、逾時）"""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 404:
+        return True
+    return getattr(exc, "code", None) in _MODEL_UNAVAILABLE_CODES
+
+
+def _generate_kwargs(config: AIServiceConfig) -> dict:
+    """ai_service_configs 的生成參數；None 表示用 backend 預設值"""
+    kwargs: dict = {}
+    if config.max_tokens is not None:
+        kwargs["max_tokens"] = int(config.max_tokens)
+    if config.temperature is not None:
+        kwargs["temperature"] = float(config.temperature)
+    if config.top_p is not None:
+        kwargs["top_p"] = float(config.top_p)
+    if config.top_k is not None:
+        kwargs["top_k"] = int(config.top_k)
+    return kwargs
+
 
 class InsightScheduler:
     """
@@ -27,6 +54,8 @@ class InsightScheduler:
     status='completed' 且尚無洞察的 Practice 生成個人成長洞察。
     模型與生成參數優先從 ai_service_configs（service='insight', is_active=True）讀取，
     若無設定則 fallback 至 settings.insight.llm_backend。
+    DB 設定的模型在 DECOMMISSIONED_MODELS 裡，或執行中回 404／model_not_found 時，
+    本次排程也改用 settings.insight.llm_backend（限流等暫時性錯誤不切換）。
     """
 
     def __init__(
@@ -57,6 +86,25 @@ class InsightScheduler:
 
     def _build_fallback_client(self) -> LLMClient:
         return LLMClient(self._settings, self._settings.insight.llm_backend)
+
+    def _logging_client(
+        self, llm_client: LLMClient, service_config_id: int | None
+    ) -> LoggingLLMClient:
+        return LoggingLLMClient(
+            llm_client=llm_client,
+            db_session_factory=self._database.get_session,
+            context="insight",
+            user_id=None,
+            service_config_id=service_config_id,
+        )
+
+    def _is_fallback_backend(self, model: LLMModel) -> bool:
+        """DB 設定的模型就是 fallback 會用的那一個時，改用 fallback 沒有意義"""
+        backend = self._settings.insight.llm_backend
+        fallback_cfg = self._settings.llm_backend.get(backend)
+        return model.provider == backend and (
+            fallback_cfg is None or fallback_cfg.model == model.model_name
+        )
 
     async def _run_job(self) -> None:
         """
@@ -94,6 +142,9 @@ class InsightScheduler:
         total = 0
         failed = 0
 
+        # DB 設定的模型在執行中回報「模型不存在」時，可否改用 settings 的 fallback backend
+        can_fallback = False
+
         with self._database.get_session() as db:
             # 1. 優先從 ai_service_configs 讀取 active 設定
             config = (
@@ -112,11 +163,20 @@ class InsightScheduler:
                         f"[InsightScheduler] ai_service_configs.model_id={config.model_id} 不存在，跳過"
                     )
                     return
+                retired = (model.provider, model.model_name) in DECOMMISSIONED_MODELS
                 try:
+                    if retired:
+                        # 已知下架的模型呼叫必定失敗（dev 曾每天 57～76 筆 404），直接走 fallback
+                        raise RuntimeError(
+                            f"{model.provider}/{model.model_name} 已被供應商下架，"
+                            "請到 admin 把 ai_service_configs 改成可用模型"
+                        )
                     llm_client = LLMClient(self._settings, model.provider)
                     llm_client._backend.config["model"] = model.model_name  # type: ignore[attr-defined]
+                    can_fallback = not self._is_fallback_backend(model)
                 except Exception as exc:
-                    logger.warning(
+                    log = logger.error if retired else logger.warning
+                    log(
                         f"[InsightScheduler] 從 ai_service_configs 建立 client 失敗: {exc}，使用 fallback"
                     )
                     try:
@@ -127,15 +187,7 @@ class InsightScheduler:
                         )
                         return
 
-                generate_kwargs: dict = {}
-                if config.max_tokens is not None:
-                    generate_kwargs["max_tokens"] = int(config.max_tokens)
-                if config.temperature is not None:
-                    generate_kwargs["temperature"] = float(config.temperature)
-                if config.top_p is not None:
-                    generate_kwargs["top_p"] = float(config.top_p)
-                if config.top_k is not None:
-                    generate_kwargs["top_k"] = int(config.top_k)
+                generate_kwargs = _generate_kwargs(config)
                 system_prompt_id = config.system_prompt_id
                 logger.info(
                     f"[InsightScheduler] 使用 ai_service_configs id={config.id} "
@@ -159,23 +211,40 @@ class InsightScheduler:
             practices = insight_service.get_pending_practices(db)
             logger.info(f"[InsightScheduler] 待處理 Practice 數量: {len(practices)}")
 
-            logging_client = LoggingLLMClient(
-                llm_client=llm_client,
-                db_session_factory=self._database.get_session,
-                context="insight",
-                user_id=None,
-                service_config_id=config.id if config is not None else None,
+            logging_client = self._logging_client(
+                llm_client, config.id if config is not None else None
             )
 
             for practice in practices:
                 try:
-                    result = await insight_service.generate_for_practice(
-                        db,
-                        logging_client,
-                        practice,
-                        system_prompt_id=system_prompt_id,
-                        **generate_kwargs,
-                    )
+                    try:
+                        result = await insight_service.generate_for_practice(
+                            db,
+                            logging_client,
+                            practice,
+                            system_prompt_id=system_prompt_id,
+                            **generate_kwargs,
+                        )
+                    except Exception as exc:
+                        if not (can_fallback and _is_model_unavailable(exc)):
+                            raise
+                        # 模型已下架／不存在：本次排程其餘 practice 都改用 fallback，不再重打壞模型
+                        can_fallback = False
+                        logger.error(
+                            f"[InsightScheduler] ai_service_configs id={config.id} 的模型無法使用"
+                            f"（{describe_provider_error(exc)}），本次改用 "
+                            f"{self._settings.insight.llm_backend}；請到 admin 更新設定"
+                        )
+                        logging_client = self._logging_client(
+                            self._build_fallback_client(), None
+                        )
+                        result = await insight_service.generate_for_practice(
+                            db,
+                            logging_client,
+                            practice,
+                            system_prompt_id=system_prompt_id,
+                            **generate_kwargs,
+                        )
                     if result:
                         total += 1
                 except Exception as exc:
