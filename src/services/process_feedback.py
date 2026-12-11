@@ -12,7 +12,18 @@ from src.services.llm.guardrail import GuardrailLayer
 logger = AppLogger(__name__).get_logger()
 
 
-def pre_process_feedback(
+def _token_usage(usage: dict) -> float:
+    """
+    各 backend 回傳的 usage key 不一致：只有 gemini 給 estimated_tokens，
+    其他給 input_tokens / output_tokens。缺值時回 0，不讓 round(None) 炸掉整個任務（#112）。
+    """
+    estimated = usage.get("estimated_tokens")
+    if estimated is None:
+        estimated = (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)
+    return round(float(estimated), 6)
+
+
+async def pre_process_feedback(
     llm_client: LLMClient,
     context: str,
     wordNum: int = 300,
@@ -20,14 +31,14 @@ def pre_process_feedback(
     safe_context = GuardrailLayer.sanitize_user_input(context)
     prompt = f"你是一個專業的摘要生成工具，能夠讀取一段文字並將其精簡成重點，並且保持原始意圖不變。請將以下內容進行摘要，並保持字數在 {wordNum} 字以內：\n\n{safe_context}\n\n請給出精簡的版本。"
 
-    output, cost, usage, llm_name = llm_client.generate(prompt)
+    output, cost, usage, llm_name = await llm_client.generate(prompt)
     logger.info(
         f"[pre_process_feedback] {llm_name} output: {output}, cost: {cost}, usage: {usage}"
     )
     return output
 
 
-def process_feedback(
+async def process_feedback(
     req: GenerateFeedbackRequest,
     llm_client: LLMClient,
     context: str,
@@ -47,12 +58,12 @@ def process_feedback(
 
         GuardrailLayer.sanitize_user_input(context)
         if len(context) > 300:
-            context = pre_process_feedback(
+            context = await pre_process_feedback(
                 llm_client=llm_client, context=context, wordNum=300
             )
         # output: str, cost: float, usage: dict
-        output, cost, usage, llm_name = llm_client.generate(context)
-        token_usage = round(usage.get("estimated_tokens"), 6)
+        output, cost, usage, llm_name = await llm_client.generate(context)
+        token_usage = _token_usage(usage)
         generated_at = datetime.now().isoformat()
         logger.info(f"feedback:{task_id}, status : running")
 
@@ -66,7 +77,7 @@ def process_feedback(
             token_usage=token_usage,
             created_at=generated_at,
             style=req.style,
-            thinking_method=req.thinking_method,
+            thinking_method=req.thinkingMethod,
         )
         db.add(ai_feedback)
         db.commit()
@@ -86,9 +97,11 @@ def process_feedback(
             },
         )
 
-    except Exception as e:
-        if "db" in locals():
-            db.rollback()
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.exception(f"feedback:{task_id}, status : error")
+        db.rollback()
+        # 例外內容只寫 server log；狀態查詢 API 會把 message 回給前端
         cache_clent.write_dict(
-            f"feedback:{task_id}", {"status": "error", "message": str(e)}
+            f"feedback:{task_id}",
+            {"status": "error", "message": "回饋產生失敗，請稍後再試。"},
         )

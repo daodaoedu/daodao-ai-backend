@@ -1,11 +1,12 @@
 import json
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import StringConstraints
 
 from src.dependencies import SessionDep, UserDep, CacheDep
 from src.logger import AppLogger
+from src.middleware.limiter import FEED_RATE_LIMIT, limiter
 from src.models.User import User
 from src.response_template import api_response_decorator
 from src.auto_metrics import observe_api
@@ -30,9 +31,11 @@ FEED_CACHE_TTL = 120  # 2 分鐘
     description="統一 Feed：混合展示實踐與打卡，按時間排序",
     response_model=None,
 )
+@limiter.limit(FEED_RATE_LIMIT)
 @api_response_decorator
 @observe_api
 def get_feed(
+    request: Request,
     db: SessionDep,
     current_user: UserDep,
     cache: CacheDep,

@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from src.dependencies import SettingsDep, UserDep, require_service_caller
@@ -10,6 +12,7 @@ from src.schemas.cohort_summary import (
 )
 from src.services.llm.client import LLMClient
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
+from src.services.llm.pii import mask_pii
 
 logger = AppLogger(__name__).get_logger()
 
@@ -31,6 +34,8 @@ MOOD_LABELS = {
 }
 # 單次 prompt 的資料量上限（字元），超過就從最舊的開始截，避免塞爆 context
 ENTRIES_CHAR_BUDGET = 24_000
+# daodao-server cohort-outcome.service.ts 的 alias()：`參與者 ${n}`
+_PARTICIPANT_ALIAS_RE = re.compile(r"參與者 \d{1,5}")
 
 
 def _clean(text: str) -> str:
@@ -41,17 +46,21 @@ def _clean(text: str) -> str:
 def _format_entry(entry: CohortSummaryEntry) -> str | None:
     """格式化一筆資料；命中 prompt injection 樣式的整筆略過（不讓一筆留言毀掉整份摘要）"""
     try:
-        text = GuardrailLayer.sanitize_user_input(_clean(entry.text))
-        practice = GuardrailLayer.sanitize_user_input(_clean(entry.practice))
+        text = mask_pii(GuardrailLayer.sanitize_user_input(_clean(entry.text)))
+        practice = mask_pii(GuardrailLayer.sanitize_user_input(_clean(entry.practice)))
+        participant = GuardrailLayer.sanitize_user_input(_clean(entry.participant))
+        # server 送來的應是「參與者 N」代稱；其他值（例如真名）一律不送 LLM（#140）
+        if not _PARTICIPANT_ALIAS_RE.fullmatch(participant):
+            participant = "參與者"
+        entry_date = GuardrailLayer.sanitize_user_input(_clean(entry.date))
     except GuardrailViolationError:
         return None
     kind = "留言" if entry.kind == "comment" else "打卡"
-    mood = f"，心情：{MOOD_LABELS.get(entry.mood, entry.mood)}" if entry.mood else ""
+    # mood 只接受白名單；未知值不放進 prompt（#347）
+    mood_label = MOOD_LABELS.get(entry.mood) if entry.mood else None
+    mood = f"，心情：{mood_label}" if mood_label else ""
     practice_part = f"／{practice}" if practice else ""
-    return (
-        f"- [{_clean(entry.date)}] {_clean(entry.participant)}{practice_part}"
-        f"（{kind}{mood}）：{text}"
-    )
+    return f"- [{entry_date}] {participant}{practice_part}（{kind}{mood}）：{text}"
 
 
 def _build_prompt(req: GenerateCohortSummaryRequest) -> str:
@@ -128,9 +137,20 @@ async def generate_cohort_summary(
     settings: SettingsDep,
     _service: str = Depends(require_service_caller),
 ):
-    """依場次打卡與留言產生成果摘要（繁體中文，三段）。僅限 daodao-server 服務間呼叫。"""
-    if current_user is None:
-        raise HTTPException(status_code=401, detail="未通過身份驗證")
+    """依場次打卡與留言產生成果摘要（繁體中文，三段）。僅限 daodao-server 服務間呼叫。
+
+    認證語意（#239）：
+    - 403：沒有正確的 X-Service-Token（呼叫端不是 daodao-server），body 的 userId 一律不採信
+    - 401：服務已認證，但沒有指定代為操作的使用者（body 沒有 userId，也沒有有效 JWT）
+    - 使用者身份優先用 body userId（服務 token 已證明呼叫端可信，場次權限由 server
+      在呼叫前以 assertCoach 檢查）；舊版 server 只轉發 JWT，仍接受
+    """
+    acting_user = str(req.userId) if req.userId is not None else current_user
+    if acting_user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="缺少代為操作的使用者：請在 body 帶 userId（或有效的使用者 JWT）",
+        )
 
     try:
         prompt = _build_prompt(req)

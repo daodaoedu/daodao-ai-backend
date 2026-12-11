@@ -3,7 +3,7 @@ from typing import Any, Dict, Tuple
 import httpx
 
 from src.logger import AppLogger
-from src.services.llm.base import BaseLLMBackend
+from src.services.llm.base import BaseLLMBackend, describe_provider_error
 
 logger = AppLogger(__name__).get_logger()
 
@@ -43,7 +43,7 @@ class OllamaBackend(BaseLLMBackend):
                 )
                 resp.raise_for_status()
             except Exception as e:
-                logger.error(f"Ollama 呼叫失敗: {e}")
+                logger.error(f"Ollama 呼叫失敗: {describe_provider_error(e)}")
                 raise
             data = resp.json()
             output = data.get("response", "未提供回應")
@@ -73,5 +73,5 @@ class OllamaBackend(BaseLLMBackend):
                 # return self.config["model"] in models
                 return True
             except Exception as e:
-                logger.warning(f"Ollama 健康檢查失敗: {e}")
+                logger.warning(f"Ollama 健康檢查失敗: {describe_provider_error(e)}")
                 return False

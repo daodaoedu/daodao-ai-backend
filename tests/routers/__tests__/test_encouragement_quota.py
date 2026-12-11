@@ -108,12 +108,10 @@ def _generate(harness):
 
 
 def _quota(harness, monthly=1000, daily=None):
+    # daily_token_limit 不可為 NULL；沒指定時用模型預設（100000）
+    extra = {} if daily is None else {"daily_token_limit": daily}
     with harness.sessions() as session:
-        session.add(
-            UserTokenQuota(
-                user_id=42, monthly_token_limit=monthly, daily_token_limit=daily
-            )
-        )
+        session.add(UserTokenQuota(user_id=42, monthly_token_limit=monthly, **extra))
         session.commit()
 
 

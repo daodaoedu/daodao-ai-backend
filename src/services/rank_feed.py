@@ -1,4 +1,5 @@
 import math
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -42,15 +43,6 @@ def get_feed(
 
     # db_config = db_config or {}
     db_config = get_settings().postgresql
-    conn = psycopg2.connect(
-        user=db_config.db_user,
-        password=db_config.db_password,
-        host=db_config.db_host,
-        port=db_config.db_port,
-        dbname=db_config.db_name,
-    )
-    cur = conn.cursor()
-
     # SQL 片段動態生成
     sql_fragments = []
     if "idea" in types:
@@ -91,15 +83,24 @@ def get_feed(
 
     if after_id is not None:
         final_sql = f"SELECT * FROM ({combined_sql}) combined WHERE id > %s ORDER BY id ASC LIMIT %s"
-        cur.execute(final_sql, (after_id, page_size))
+        params: tuple = (after_id, page_size)
     else:
         final_sql = f"SELECT * FROM ({combined_sql}) combined ORDER BY id ASC LIMIT %s"
-        cur.execute(final_sql, (page_size,))
+        params = (page_size,)
 
-    rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
+    # psycopg2 的 `with conn` 只管 transaction 不會關連線；用 closing 確保例外時也釋放（#180）
+    with closing(
+        psycopg2.connect(
+            user=db_config.db_user,
+            password=db_config.db_password,
+            host=db_config.db_host,
+            port=db_config.db_port,
+            dbname=db_config.db_name,
+        )
+    ) as conn:
+        with conn.cursor() as cur:
+            cur.execute(final_sql, params)
+            rows = cur.fetchall()
 
     result = []
 

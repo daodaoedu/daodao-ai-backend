@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -53,7 +53,8 @@ def sessions(request):
                 CREATE TABLE user_token_quotas (
                     id serial PRIMARY KEY, user_id integer NOT NULL,
                     monthly_token_limit integer NOT NULL,
-                    daily_token_limit integer, quota_month integer,
+                    daily_token_limit integer NOT NULL DEFAULT 100000,
+                    quota_month integer,
                     created_at timestamptz DEFAULT now() NOT NULL,
                     updated_at timestamptz
                 );
@@ -687,7 +688,10 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
         session.commit()
 
     async def generate(prompt, **_kwargs):
-        assert "QA profile" in prompt
+        # #140：個人資料只送 allowlist 欄位，自我介紹與暱稱不送外部 LLM
+        assert "QA profile" not in prompt
+        assert "稱呼：這位學習者" in prompt
+        assert "標籤：reading" in prompt
         return (
             "<think>reason</think>New insight",
             0.002,
@@ -723,8 +727,9 @@ async def test_playground_insight_keeps_profile_and_optional_save_after_read_clo
     assert data["insight"] == "New insight"
     assert data["thinking"] == "reason"
     assert data["model_used"] == "test/test-model"
-    assert data["user_profile_used"]["self_introduction"] == "QA profile"
-    assert data["user_profile_used"]["tag_list"] == ["reading"]
+    assert "self_introduction" not in data["user_profile_used"]
+    assert "nickname" not in data["user_profile_used"]
+    assert data["user_profile_used"]["interest_tags"] == "reading"
     assert data["saved"] is save
     with sessions() as session:
         assert session.get(Practice, 10).insight == (
@@ -1033,3 +1038,101 @@ async def test_no_quota_user_progresses_and_logs_while_guard_pool_is_saturated(
         await asyncio.gather(*waiters, return_exceptions=True)
         release.set()
         await asyncio.gather(*owners, return_exceptions=True)
+
+
+def _count_usage_aggregations(engine):
+    statements = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _count(_conn, _cursor, statement, _params, _context, _many):
+        if "SUM(total_tokens)" in statement and "ai_query_logs" in statement:
+            statements.append(statement)
+
+    return statements
+
+
+def _set_limits(sessions, monthly, daily=100_000):
+    # daily_token_limit 是 NOT NULL；沒指定時用 DB 預設值 100000
+    with sessions() as session:
+        session.execute(
+            text(
+                "UPDATE user_token_quotas SET monthly_token_limit=:m, daily_token_limit=:d"
+            ),
+            {"m": monthly, "d": daily},
+        )
+        session.commit()
+
+
+@pytest.mark.asyncio
+async def test_consecutive_generations_aggregate_usage_once_within_ttl(sessions):
+    """#127: real DATE_TRUNC SUMs run once per TTL, not twice per generation."""
+    _set_limits(sessions, monthly=10_000, daily=10_000)
+    aggregations = _count_usage_aggregations(sessions.engine)
+
+    async def generate(prompt):
+        return success()
+
+    for _ in range(5):
+        await client(sessions, generate).generate("x")
+
+    assert len(aggregations) == 2
+    with sessions() as session:
+        assert (
+            session.scalar(text("SELECT SUM(total_tokens) FROM ai_query_logs")) == 250
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["monthly", "daily"])
+async def test_cached_usage_still_stops_sequential_generations_at_limit(sessions, kind):
+    """Locally recorded usage keeps enforcement identical to uncached reads."""
+    if kind == "monthly":
+        _set_limits(sessions, monthly=120)
+    else:
+        _set_limits(sessions, monthly=10_000, daily=120)
+    calls = []
+
+    async def generate(prompt):
+        calls.append(prompt)
+        return success()
+
+    outcomes = []
+    for i in range(5):
+        try:
+            await client(sessions, generate).generate(str(i))
+            outcomes.append("success")
+        except QuotaExceededError as exc:
+            outcomes.append((exc.kind, exc.used))
+
+    # 0 → 50 → 100 → 150: the 4th admission sees 150 >= 120 immediately
+    assert outcomes == ["success"] * 3 + [(kind, 150)] * 2
+    assert calls == ["0", "1", "2"]
+
+
+@pytest.mark.asyncio
+async def test_usage_from_another_process_is_enforced_after_ttl(sessions, monkeypatch):
+    """Cross-process staleness is bounded by QUOTA_USAGE_CACHE_TTL_SECONDS."""
+    from src.services import quota_service
+
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(quota_service, "_monotonic", lambda: clock.now)
+
+    async def generate(prompt):
+        return success()
+
+    await client(sessions, generate).generate("warm")  # this process caches 50
+    _set_limits(sessions, monthly=100)
+    with sessions() as session:  # another worker commits 50 tokens
+        session.execute(
+            text(
+                "INSERT INTO ai_query_logs (request_id, backend, user_id, total_tokens,"
+                " status, created_at) VALUES (:r, 'test', 42, 50, 'success', clock_timestamp())"
+            ),
+            {"r": str(uuid4())},
+        )
+        session.commit()
+
+    clock.now += quota_service.QUOTA_USAGE_CACHE_TTL_SECONDS + 0.01
+    with pytest.raises(QuotaExceededError) as exc:
+        await client(sessions, generate).generate("after-ttl")
+    assert (exc.value.kind, exc.value.used) == ("monthly", 100)

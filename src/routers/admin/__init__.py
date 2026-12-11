@@ -1,5 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from src.middleware.admin_csrf import require_admin_csrf
 from src.routers.admin import (
     ai_service_configs,
     dashboard,
@@ -12,7 +13,9 @@ from src.routers.admin import (
     user_quotas,
 )
 
-router = APIRouter(prefix="/v1/admin")
+# CSRF 檢查作為 router dependency，在每個 admin handler 與其 DB 依賴之前執行
+# （daodao-admin-ui#20；ADMIN_CSRF_MODE=off|report|enforce，預設 report）
+router = APIRouter(prefix="/v1/admin", dependencies=[Depends(require_admin_csrf)])
 
 router.include_router(ping.router, tags=["admin"])
 router.include_router(ai_service_configs.router, tags=["admin-ai-service-configs"])
