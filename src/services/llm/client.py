@@ -10,6 +10,7 @@ from src.services.llm.guardrail import GuardrailLayer
 from src.services.llm.ollama_backend import OllamaBackend
 from src.services.llm.openai_backend import OpenAIBackend
 from src.services.llm.openai_chat_backend import OpenAIChatBackend
+from src.services.llm.output_guard import strip_system_leak
 from src.services.prompts.prompts import RAGPromptBuilder, ResponseParser
 
 logger = AppLogger(__name__).get_logger()
@@ -109,5 +110,13 @@ class LLMClient:
             else:
                 prompt = prompt + GuardrailLayer.GUARDRAIL_SUFFIX
         if system:
-            return await self._backend.generate(prompt, system=system, **kwargs)
-        return await self._backend.generate(prompt, **kwargs)
+            output, cost, usage, backend_name = await self._backend.generate(
+                prompt, system=system, **kwargs
+            )
+        else:
+            output, cost, usage, backend_name = await self._backend.generate(
+                prompt, **kwargs
+            )
+        # 輸出端防護：去掉外洩的系統指示；整段都是外洩時 raise SystemPromptLeakError（#121）
+        output = strip_system_leak(output, system=system, backend=backend_name)
+        return output, cost, usage, backend_name
