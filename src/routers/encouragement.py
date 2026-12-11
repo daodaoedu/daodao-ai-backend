@@ -9,6 +9,7 @@ from src.models.User import User
 from src.services.llm.base import PromptParts
 from src.services.llm.guardrail import GuardrailLayer, GuardrailViolationError
 from src.services.llm.logging_client import LoggingLLMClient
+from src.services.llm.output_guard import SystemPromptLeakError
 from src.services.llm.pii import LEARNER_PLACEHOLDER, mask_pii
 from src.services.quota_service import QuotaExceededError
 from src.schemas.encouragement import (
@@ -132,5 +133,8 @@ async def generate_encouragement(
         )
     except QuotaExceededError as exc:
         raise HTTPException(status_code=429, detail="Token 配額已用盡") from exc
+    except SystemPromptLeakError:
+        # 輸出整段都是系統指示外洩：回錯誤讓 server 改用句庫，不回傳洩漏內容（#121）
+        raise HTTPException(status_code=502, detail="AI 沒有產生可用的鼓勵") from None
 
     return GenerateEncouragementResponse(draft=output.strip())
