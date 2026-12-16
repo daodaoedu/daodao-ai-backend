@@ -12,12 +12,12 @@ name: PR Evidence Gate
 # 模式：repo variable PR_EVIDENCE_GATE_MODE = warn（預設，advisory）| block。
 # 依 ADR-0001 先 warn 累積 ledger 數據，再升 block 並加入 ruleset required checks。
 #
-# 安全：用 pull_request_target，腳本從預設分支以 GitHub API 下載（不做 actions/checkout，
+# 安全：此 pull_request 檢查僅供提示，腳本從預設分支以 GitHub API 下載（不做 actions/checkout，
 # 避免 SonarCloud S7631 把 pull_request_target + checkout 一律標成 high）。絕不 checkout 或執行
 # PR head 的程式碼——否則 PR 改一行 check-pr-evidence.sh 成 exit 0 就能過 required check。
 # PR body 與 label 只從 event payload 讀，屬資料不屬指令。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
 
 permissions: {}
