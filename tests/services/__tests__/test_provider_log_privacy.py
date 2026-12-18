@@ -10,7 +10,6 @@ import pytest
 
 from src.services.llm.anthropic_backend import AnthropicBackend
 from src.services.llm.gemini_backend import GeminiBackend
-from src.services.llm.groq_backend import GroqBackend
 from src.services.llm.openai_backend import OpenAIBackend
 from src.services.llm.openai_chat_backend import OpenAIChatBackend
 
@@ -50,11 +49,6 @@ def _backend(kind: str):
             side_effect=FakeAuthError(SECRET)
         )
         return b, "src.services.llm.gemini_backend"
-    if kind == "groq":
-        with patch("src.services.llm.groq_backend.AsyncOpenAI"):
-            b = GroqBackend(cfg)
-        b._client.chat.completions.create = AsyncMock(side_effect=FakeAuthError(SECRET))
-        return b, "src.services.llm.groq_backend"
     with patch("src.services.llm.openai_chat_backend.AsyncOpenAI"):
         b = OpenAIChatBackend({**cfg, "backend_name": "cloudflare"})
     b._client.chat.completions.create = AsyncMock(side_effect=FakeAuthError(SECRET))
@@ -62,9 +56,7 @@ def _backend(kind: str):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "kind", ["anthropic", "openai", "gemini", "groq", "openai_chat"]
-)
+@pytest.mark.parametrize("kind", ["anthropic", "openai", "gemini", "openai_chat"])
 async def test_generate_failure_log_has_no_sdk_message(kind):
     backend, module_name = _backend(kind)
     module = __import__(module_name, fromlist=["logger"])

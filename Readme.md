@@ -12,7 +12,7 @@ src/
 ├── db/            # 資料庫連線與 Session 管理
 ├── schemas/       # Pydantic 資料結構（request / response）
 ├── services/      # 業務邏輯與外部整合
-│   ├── llm/       # LLM 多後端（OpenAI / Gemini / Anthropic / Ollama）
+│   ├── llm/       # LLM 多後端（OpenAI / Gemini / Anthropic / Cloudflare / NVIDIA / OpenRouter）
 │   ├── cache/     # Redis 快取
 │   ├── qdrant/    # 向量資料庫
 │   ├── insight/   # 精選洞察生成與排程
@@ -38,7 +38,7 @@ flowchart TD
         OAI[OpenAI]
         GEM[Gemini]
         ANT[Anthropic]
-        OLL[Ollama]
+        CF[Cloudflare]
     end
 
     subgraph SCH[⏰ 排程]
@@ -177,14 +177,14 @@ make insight-run-anthropic # 指定 Anthropic Claude
 
 ## LLM 後端設定
 
-透過 `.env` 設定使用哪個 LLM。權威清單是 `src/services/llm/client.py` 的 `_BACKEND_MAP`（盤點時共 10 個 provider：openai / gemini / anthropic / ollama / groq / cloudflare / nvidia / cerebras / openrouter / ollama_cloud）。常用範例：
+平台支援 OpenAI、Gemini、Anthropic、Cloudflare、NVIDIA 和 OpenRouter。設定以 `src/config.py` 的 `_LLM_BACKEND_DEFAULTS` 為準。
 
 | Backend | 說明 | 環境變數 |
 |---------|------|---------|
 | **Gemini** | 預設，免費 quota 有限 | `LLM_BACKEND__GEMINI__*` |
 | **OpenAI** | GPT-4o | `LLM_BACKEND__OPENAI__*` |
 | **Anthropic** | Claude 3.5 Sonnet | `LLM_BACKEND__ANTHROPIC__*` |
-| **Ollama** | 本地模型（開發用） | `LLM_BACKEND__OLLAMA__*` |
+| **Cloudflare** | Workers AI | `CLOUDFLARE_ACCOUNT_ID`、`LLM_BACKEND__CLOUDFLARE__API_KEY` |
 
 精選洞察使用的 backend 由 `INSIGHT__LLM_BACKEND` 控制（預設 `gemini`）。
 

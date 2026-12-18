@@ -118,7 +118,7 @@ def get_db_session(
 
 
 def get_cache_client(request: Request) -> CacheClient:
-    """Get Ollama client from the request state."""
+    """Get the configured insight LLM client."""
     return request.app.state.cache_client
 
 

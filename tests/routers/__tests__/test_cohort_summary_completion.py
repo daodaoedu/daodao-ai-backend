@@ -120,7 +120,7 @@ def test_complete_gemini_summary_is_returned_with_configured_model(http_client, 
 
 @pytest.mark.parametrize(
     ("backend", "finish_reason"),
-    [("openai", "completed"), ("groq", "stop"), ("anthropic", "end_turn")],
+    [("openai", "completed"), ("cloudflare", "stop"), ("anthropic", "end_turn")],
 )
 def test_other_providers_keep_normal_completion(http_client, backend, finish_reason):
     fake = provider_client(backend=backend, finish_reason=finish_reason)
@@ -135,10 +135,10 @@ def reasoning_provider(tokens_needed):
     """Model a reasoning provider: hidden reasoning plus the answer share max_tokens.
 
     It only finishes normally when the budget covers everything it needs; otherwise
-    it stops at the cap with `length` and partial text, like Groq gpt-oss does.
+    it stops at the cap with `length` and partial text, as seen with reasoning models.
     """
     client = MagicMock()
-    client.backend = "groq"
+    client.backend = "cloudflare"
     client.model = "openai/gpt-oss-20b"
 
     async def _generate(
@@ -150,13 +150,13 @@ def reasoning_provider(tokens_needed):
                 "output_tokens": tokens_needed,
                 "finish_reason": "stop",
             }
-            return COMPLETE, 0.0, usage, "groq"
+            return COMPLETE, 0.0, usage, "cloudflare"
         usage = {
             "input_tokens": 695,
             "output_tokens": max_tokens,
             "finish_reason": "length",
         }
-        return PARTIAL, 0.0, usage, "groq"
+        return PARTIAL, 0.0, usage, "cloudflare"
 
     client.generate = AsyncMock(side_effect=_generate)
     return client
@@ -166,7 +166,7 @@ def reasoning_provider(tokens_needed):
 def test_platform_reasoning_model_completes_within_observed_variance(
     http_client, tokens_needed
 ):
-    """#189 AC-05: platform groq gpt-oss-20b used 680–1056 tokens (reasoning included)
+    """#189 AC-05: a reasoning model used 680–1056 tokens (reasoning included)
     on cohort 129, and one dev run on 2026-11-23 was cut by the old 1200 cap → 502
     「未完整產生」. A single platform generation must succeed across that variance."""
     fake = reasoning_provider(tokens_needed)

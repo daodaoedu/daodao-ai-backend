@@ -3,7 +3,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from redis.exceptions import LockError
 
-from src.config import DECOMMISSIONED_MODELS, Settings
+from src.config import RETIRED_PLATFORM_PROVIDERS, Settings
 from src.db.interface_db import BaseDatabase
 from src.logger import AppLogger
 from src.models.AIServiceConfig import AIServiceConfig
@@ -54,7 +54,7 @@ class InsightScheduler:
     status='completed' 且尚無洞察的 Practice 生成個人成長洞察。
     模型與生成參數優先從 ai_service_configs（service='insight', is_active=True）讀取，
     若無設定則 fallback 至 settings.insight.llm_backend。
-    DB 設定的模型在 DECOMMISSIONED_MODELS 裡，或執行中回 404／model_not_found 時，
+    DB 設定的供應商在 RETIRED_PLATFORM_PROVIDERS 裡，或執行中回 404／model_not_found 時，
     本次排程也改用 settings.insight.llm_backend（限流等暫時性錯誤不切換）。
     """
 
@@ -142,7 +142,7 @@ class InsightScheduler:
         total = 0
         failed = 0
 
-        # DB 設定的模型在執行中回報「模型不存在」時，可否改用 settings 的 fallback backend
+        # DB 設定的供應商在執行中回報「模型不存在」時，可否改用 settings 的 fallback backend
         can_fallback = False
 
         with self._database.get_session() as db:
@@ -163,12 +163,12 @@ class InsightScheduler:
                         f"[InsightScheduler] ai_service_configs.model_id={config.model_id} 不存在，跳過"
                     )
                     return
-                retired = (model.provider, model.model_name) in DECOMMISSIONED_MODELS
+                retired = model.provider in RETIRED_PLATFORM_PROVIDERS
                 try:
                     if retired:
                         # 已知下架的模型呼叫必定失敗（dev 曾每天 57～76 筆 404），直接走 fallback
                         raise RuntimeError(
-                            f"{model.provider}/{model.model_name} 已被供應商下架，"
+                            f"{model.provider}/{model.model_name} 已停止平台支援，"
                             "請到 admin 把 ai_service_configs 改成可用模型"
                         )
                     llm_client = LLMClient(self._settings, model.provider)

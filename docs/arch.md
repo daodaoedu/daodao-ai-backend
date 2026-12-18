@@ -62,7 +62,7 @@
 │   │   │   ├── openai_backend.py
 │   │   │   ├── gemini_backend.py
 │   │   │   ├── anthropic_backend.py
-│   │   │   └── ollama_backend.py
+│   │   │   └── openai_chat_backend.py
 │   │   │
 │   │   ├── prompts/              # Prompt 模板
 │   │   │   ├── prompts.py        # RAGPromptBuilder / ResponseParser
@@ -141,7 +141,7 @@ flowchart TD
     subgraph Infra["Infrastructure"]
         PS & FS & IS & RS --> DB[(PostgreSQL)]
         PS & FS & IS & RS --> Cache[(Redis)]
-        IS --> LLM[LLMClient<br>OpenAI / Gemini / Anthropic / Ollama]
+        IS --> LLM[LLMClient<br>OpenAI / Gemini / Anthropic / Cloudflare / NVIDIA / OpenRouter]
     end
 
     subgraph Scheduler["排程（APScheduler）"]
@@ -187,7 +187,7 @@ LLMClient.generate(prompt, **kwargs)
       ├─ openai     → AsyncOpenAI（responses.create）
       ├─ gemini     → google-genai（models.generate_content）
       ├─ anthropic  → AsyncAnthropic（messages.create）
-      └─ ollama     → httpx（本地，無官方 async SDK）
+      └─ cloudflare / nvidia / openrouter → OpenAIChatBackend
 ```
 
 回傳格式統一：`(output: str, cost: float, usage: dict, backend_name: str)`

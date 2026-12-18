@@ -168,7 +168,7 @@ async def generate_cohort_summary(
     client, mode = _resolve_client(settings, req.provider, req.apiKey)
     # Gemini's output cap includes thinking tokens; retain the configured model/key
     # while leaving bounded room for reasoning and the requested three paragraphs.
-    # Platform Groq gpt-oss-20b is a reasoning model too: hidden reasoning shares
+    # Other reasoning models also share their output budget with hidden reasoning:
     # max_tokens and used 680–1056 tokens on dev, so 1200 occasionally cut the
     # answer (#189 AC-05). Non-reasoning models stop on their own well below this.
     max_tokens = 8192 if client.backend == "gemini" else 4096

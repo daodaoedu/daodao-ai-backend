@@ -19,7 +19,7 @@ class LLMModel(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
 
-    # Provider: "openai", "gemini", "anthropic", "groq", "ollama"
+    # Provider: "openai", "gemini", "anthropic", "cloudflare", "nvidia", "openrouter"
     provider = Column(String(50), nullable=False)
 
     # 模型識別碼，如 "gpt-4o", "gemini-2.0-flash", "llama-3.3-70b-versatile"

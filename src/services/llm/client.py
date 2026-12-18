@@ -5,9 +5,7 @@ from src.logger import AppLogger
 from src.services.llm.anthropic_backend import AnthropicBackend
 from src.services.llm.base import BaseLLMBackend
 from src.services.llm.gemini_backend import GeminiBackend
-from src.services.llm.groq_backend import GroqBackend
 from src.services.llm.guardrail import GuardrailLayer
-from src.services.llm.ollama_backend import OllamaBackend
 from src.services.llm.openai_backend import OpenAIBackend
 from src.services.llm.openai_chat_backend import OpenAIChatBackend
 from src.services.llm.output_guard import strip_system_leak
@@ -19,13 +17,9 @@ _BACKEND_MAP: Dict[str, type] = {
     "openai": OpenAIBackend,
     "gemini": GeminiBackend,
     "anthropic": AnthropicBackend,
-    "ollama": OllamaBackend,
-    "groq": GroqBackend,
     "cloudflare": OpenAIChatBackend,
     "nvidia": OpenAIChatBackend,
-    "cerebras": OpenAIChatBackend,
     "openrouter": OpenAIChatBackend,
-    "ollama_cloud": OpenAIChatBackend,
 }
 
 

@@ -259,7 +259,7 @@ def _summary(output):
         with patch.object(
             cohort_summary,
             "_resolve_client",
-            return_value=(_llm(output, backend="groq"), "platform"),
+            return_value=(_llm(output, backend="cloudflare"), "platform"),
         ):
             return TestClient(_summary_app).post(
                 "/api/v1/cohort-summary/generate", json=SUMMARY_PAYLOAD

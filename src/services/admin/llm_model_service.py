@@ -8,14 +8,14 @@ from decimal import Decimal
 from typing import Optional, Any
 from sqlalchemy.orm import Session
 
-from src.config import Settings
+from src.config import RETIRED_PLATFORM_PROVIDERS, Settings
 from src.logger import AppLogger
 from src.models.LLMModel import LLMModel
 
 logger = AppLogger(__name__).get_logger()
 
 # 已知模型費率（USD per 1M tokens）
-# 來源：OpenAI / Google / Anthropic / Groq 官方定價頁
+# 來源：OpenAI / Google / Anthropic 官方定價頁
 _KNOWN_COSTS: dict[tuple[str, str], dict[str, Decimal]] = {
     ("openai", "gpt-4o-mini"): {
         "input": Decimal("0.150000"),
@@ -32,16 +32,6 @@ _KNOWN_COSTS: dict[tuple[str, str], dict[str, Decimal]] = {
         "output": Decimal("1.250000"),
         "cached_input": Decimal("0.030000"),
     },
-    ("groq", "llama-3.3-70b-versatile"): {
-        "input": Decimal("0.590000"),
-        "output": Decimal("0.790000"),
-        "cached_input": Decimal("0.000000"),
-    },
-    ("ollama", "qwen2.5:1.5b"): {
-        "input": Decimal("0.100000"),
-        "output": Decimal("0.400000"),
-        "cached_input": Decimal("0.000000"),
-    },
 }
 
 
@@ -54,6 +44,8 @@ async def seed_llm_models(
     - 存在 → 只補全費率（若全為 0），不動 is_active
     """
     for provider, config in settings.llm_backend.items():
+        if provider.strip().lower() in RETIRED_PLATFORM_PROVIDERS:
+            continue
         model_name = config.model
         costs = _KNOWN_COSTS.get((provider, model_name))
 
