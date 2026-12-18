@@ -7,11 +7,11 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from src.dependencies import AdminDep, DatabaseDep, SessionDep, SettingsDep
-from src.models.LLMModel import LLMModel
 from src.models.Practice import Practice, PracticeStatus
 from src.models.SystemPrompt import SystemPrompt
 from src.models.User import User
 from src.response_template import api_response_decorator
+from src.routers.admin.model_lookup import require_platform_model
 from src.schemas.admin.playground import (
     PlaygroundChatRequest,
     PlaygroundInsightRequest,
@@ -48,11 +48,7 @@ def _prepare_chat(
 ) -> tuple[PromptParts, str, str, str]:
     try:
         # 1. 查詢 LLM 模型
-        model = db.query(LLMModel).filter(LLMModel.id == body.model_id).first()
-        if model is None:
-            raise HTTPException(
-                status_code=404, detail=f"LLM model {body.model_id} not found"
-            )
+        model = require_platform_model(db, body.model_id)
 
         # 2. 組合 prompt
         try:
@@ -85,11 +81,7 @@ def _prepare_insight(
 ) -> tuple[PromptParts, str, str, str, int, dict, dict]:
     try:
         # 1. 查模型
-        model = db.query(LLMModel).filter(LLMModel.id == body.model_id).first()
-        if model is None:
-            raise HTTPException(
-                status_code=404, detail=f"LLM model {body.model_id} not found"
-            )
+        model = require_platform_model(db, body.model_id)
 
         # 2. 查 practice
         practice = (
@@ -301,7 +293,7 @@ async def playground_insight(
     settings: SettingsDep,
 ) -> dict:
     """Playground：使用指定模型與設定生成 insight，可選擇是否儲存。"""
-    (prompt, provider, model_name, user_id, practice_id, stats, user_profile_used) = (
+    prompt, provider, model_name, user_id, practice_id, stats, user_profile_used = (
         await run_in_threadpool(_prepare_insight, body, admin, db)
     )
     llm_client = LLMClient(settings, provider)

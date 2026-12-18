@@ -13,7 +13,7 @@ logger = AppLogger(__name__).get_logger()
 
 
 class OpenAIChatBackend(BaseLLMBackend):
-    """通用 OpenAI Chat Completions 相容 backend（cloudflare / nvidia / cerebras / openrouter / ollama_cloud）"""
+    """通用 OpenAI Chat Completions 相容 backend（cloudflare / nvidia / openrouter）"""
 
     def __init__(self, config: dict):
         super().__init__(config)

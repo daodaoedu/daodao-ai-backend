@@ -3,9 +3,11 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
+from src.config import RETIRED_PLATFORM_PROVIDERS
 from src.dependencies import AdminDep, CacheDep, SessionDep, SettingsDep
 from src.models.LLMModel import LLMModel
 from src.response_template import api_response_decorator
+from src.routers.admin.model_lookup import require_platform_model
 from src.schemas.admin.llm_model import LLMModelCreate, LLMModelRead, LLMModelUpdate
 
 router = APIRouter()
@@ -34,7 +36,12 @@ def list_llm_models(
     if provider is None and is_active is None:
         cached = cache.client.get(_MODELS_CACHE_KEY)
         if cached:
-            return {"data": json.loads(cached), "pagination": None, "cache_hit": True}
+            data = [
+                row
+                for row in json.loads(cached)
+                if row["provider"].strip().lower() not in RETIRED_PLATFORM_PROVIDERS
+            ]
+            return {"data": data, "pagination": None, "cache_hit": True}
 
     query = db.query(LLMModel)
     if provider:
@@ -45,7 +52,11 @@ def list_llm_models(
     models = query.order_by(
         LLMModel.input_cost_per_1m, LLMModel.output_cost_per_1m
     ).all()
-    data: List[LLMModelRead] = [LLMModelRead.model_validate(m) for m in models]
+    data: List[LLMModelRead] = [
+        LLMModelRead.model_validate(m)
+        for m in models
+        if m.provider.strip().lower() not in RETIRED_PLATFORM_PROVIDERS
+    ]
     payload = [d.model_dump(mode="json") for d in data]
 
     if provider is None and is_active is None:
@@ -98,9 +109,7 @@ def update_llm_model(
     db: SessionDep,
     cache: CacheDep,
 ) -> dict:
-    model = db.query(LLMModel).filter(LLMModel.id == model_id).first()
-    if not model:
-        raise HTTPException(status_code=404, detail=f"LLMModel {model_id} not found")
+    model = require_platform_model(db, model_id)
 
     for field, value in body.model_dump(exclude_none=True).items():
         setattr(model, field, value)
@@ -123,9 +132,7 @@ def delete_llm_model(
     db: SessionDep,
     cache: CacheDep,
 ) -> dict:
-    model = db.query(LLMModel).filter(LLMModel.id == model_id).first()
-    if not model:
-        raise HTTPException(status_code=404, detail=f"LLMModel {model_id} not found")
+    model = require_platform_model(db, model_id)
     db.delete(model)
     db.commit()
     _invalidate_cache(cache)

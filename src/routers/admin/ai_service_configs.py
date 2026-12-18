@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.dependencies import AdminDep, SessionDep
 from src.models.AIServiceConfig import AIServiceConfig
 from src.response_template import api_response_decorator
+from src.routers.admin.model_lookup import require_platform_model
 from src.schemas.admin.ai_service_config import (
     AIServiceConfigCreate,
     AIServiceConfigRead,
@@ -74,6 +75,7 @@ def create_ai_service_config(
     db: SessionDep,
 ) -> dict:
     """建立新 AI service config。is_active=True 時自動 deactivate 同 service 其他 configs。"""
+    require_platform_model(db, body.model_id)
     if body.is_active:
         db.query(AIServiceConfig).filter(
             AIServiceConfig.service == body.service,
@@ -116,6 +118,11 @@ def update_ai_service_config(
         raise HTTPException(
             status_code=404, detail=f"AIServiceConfig {config_id} not found"
         )
+
+    if body.model_id is not None:
+        require_platform_model(db, body.model_id)
+    elif body.is_active:
+        require_platform_model(db, config.model_id)
 
     if body.name is not None:
         config.name = body.name
@@ -192,6 +199,7 @@ def activate_ai_service_config(
             status_code=404, detail=f"AIServiceConfig {config_id} not found"
         )
 
+    require_platform_model(db, config.model_id)
     db.query(AIServiceConfig).filter(
         AIServiceConfig.service == config.service,
         AIServiceConfig.id != config_id,

@@ -27,11 +27,11 @@ app.include_router(router, prefix="/api")
 app.state.limiter = Limiter(key_func=get_remote_address)
 
 
-def _settings(insight_backend: str = "groq") -> MagicMock:
+def _settings(insight_backend: str = "cloudflare") -> MagicMock:
     settings = MagicMock()
     settings.insight.llm_backend = insight_backend
     settings.llm_backend = {
-        "groq": MagicMock(model="llama-3.3-70b", url="u", api_key="platform-key")
+        "cloudflare": MagicMock(model="llama-3.3-70b", url="u", api_key="platform-key")
     }
     return settings
 
@@ -85,7 +85,7 @@ def _clear_overrides():
 def _fake_llm(
     output="這一期大家很投入。\n\n亮點。\n\n建議。",
     model="llama-3.3-70b",
-    backend="groq",
+    backend="cloudflare",
 ):
     fake = MagicMock()
     fake.model = model
@@ -285,10 +285,10 @@ def test_platform_mode_uses_default_backend():
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["summary"].startswith("這一期大家很投入")
-    assert body["provider"] == "groq" and body["model"] == "llama-3.3-70b"
+    assert body["provider"] == "cloudflare" and body["model"] == "llama-3.3-70b"
     assert body["promptVersion"] == "cohort-summary-v1"
     llm_cls.assert_called_once()
-    assert llm_cls.call_args.args[1] == "groq"
+    assert llm_cls.call_args.args[1] == "cloudflare"
     llm_cls.with_credentials.assert_not_called()
 
 
@@ -310,6 +310,22 @@ def test_own_key_mode_builds_request_scoped_client_and_never_logs_key():
     )
     llm_cls.assert_not_called()
     assert "sk-own-secret-key" not in res.text
+
+
+@pytest.mark.parametrize(
+    "provider", ["groq", "Groq", "ollama", "ollama_cloud", "cerebras"]
+)
+def test_retired_organization_provider_is_rejected_without_platform_fallback(provider):
+    with patch.object(
+        cohort_summary.LLMClient, "generate", new_callable=AsyncMock
+    ) as generate:
+        res = _client().post(
+            "/api/v1/cohort-summary/generate",
+            json={**PAYLOAD, "provider": provider, "apiKey": "sk-retired-secret"},
+        )
+    assert res.status_code == 422
+    assert "sk-retired-secret" not in res.text
+    generate.assert_not_awaited()
 
 
 def test_unknown_provider_with_own_key_is_422():

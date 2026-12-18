@@ -40,7 +40,7 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--backend",
-        choices=["gemini", "anthropic", "openai", "ollama", "groq"],
+        choices=["gemini", "anthropic", "openai", "cloudflare", "nvidia", "openrouter"],
         default=None,
         help="指定 LLM backend（預設使用 env 的 INSIGHT__LLM_BACKEND 設定）",
     )
@@ -90,7 +90,9 @@ def _load_env(env_file: str | None) -> None:
     print("  env 檔案    : （未找到，使用系統環境變數）")
 
 
-async def run_job(backend: str, dry_run: bool, setup_db: bool, force: bool = False) -> None:
+async def run_job(
+    backend: str, dry_run: bool, setup_db: bool, force: bool = False
+) -> None:
     # env 載入後才 import（讓 pydantic-settings 讀到正確值）
     from src.config import get_settings  # noqa: E402
     from src.db.factory import make_database  # noqa: E402
@@ -177,7 +179,14 @@ def _print_summary(total: int, failed: int, elapsed: float) -> None:
 def main() -> None:
     args = _parse_args()
     _load_env(args.env_file)
-    asyncio.run(run_job(backend=args.backend, dry_run=args.dry_run, setup_db=args.setup_db, force=args.force))
+    asyncio.run(
+        run_job(
+            backend=args.backend,
+            dry_run=args.dry_run,
+            setup_db=args.setup_db,
+            force=args.force,
+        )
+    )
 
 
 if __name__ == "__main__":

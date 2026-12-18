@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.config import _LLM_BACKEND_DEFAULTS, DECOMMISSIONED_MODELS
+from src.config import _LLM_BACKEND_DEFAULTS
 from src.services.insight.insight_scheduler import InsightScheduler
 
 _MODULE = "src.services.insight.insight_scheduler"
@@ -111,20 +111,21 @@ async def _run(scheduler, store):
     ],
 )
 async def test_model_unavailable_falls_back_and_every_practice_gets_insight(error):
-    scheduler = _make_scheduler("groq", "some-retired-model")
-    store = _Store([1, 2, 3], primary_backend="groq", primary_error=error)
+    scheduler = _make_scheduler("openrouter", "some-retired-model")
+    store = _Store([1, 2, 3], primary_backend="openrouter", primary_error=error)
 
     await _run(scheduler, store)
 
     assert store.insight_backend == {1: "cloudflare", 2: "cloudflare", 3: "cloudflare"}
     # 壞掉的模型只試一次，之後的 practice 直接用 fallback，不再浪費一次呼叫
-    assert [c for c in store.calls if c[1] == "groq"] == [(1, "groq")]
+    assert [c for c in store.calls if c[1] == "openrouter"] == [(1, "openrouter")]
 
 
 @pytest.mark.asyncio
-async def test_known_decommissioned_model_skips_primary_entirely():
-    scheduler = _make_scheduler("groq", "llama-3.3-70b-versatile")
-    store = _Store([1, 2], primary_backend="groq", primary_error=_ProviderError(404))
+@pytest.mark.parametrize("provider", ["groq", "ollama", "ollama_cloud", "cerebras"])
+async def test_retired_provider_skips_primary_entirely(provider):
+    scheduler = _make_scheduler(provider, "any-model")
+    store = _Store([1, 2], primary_backend=provider, primary_error=_ProviderError(404))
 
     await _run(scheduler, store)
 
@@ -151,13 +152,15 @@ async def test_fallback_keeps_db_prompt_and_generation_params():
 
 @pytest.mark.asyncio
 async def test_rate_limit_does_not_switch_backend():
-    scheduler = _make_scheduler("groq", "openai/gpt-oss-120b")
-    store = _Store([1, 2], primary_backend="groq", primary_error=_ProviderError(429))
+    scheduler = _make_scheduler("openrouter", "openai/gpt-oss-120b")
+    store = _Store(
+        [1, 2], primary_backend="openrouter", primary_error=_ProviderError(429)
+    )
 
     await _run(scheduler, store)
 
     assert store.insight_backend == {}
-    assert store.calls == [(1, "groq"), (2, "groq")]
+    assert store.calls == [(1, "openrouter"), (2, "openrouter")]
 
 
 @pytest.mark.asyncio
@@ -172,7 +175,7 @@ async def test_no_fallback_when_fallback_is_same_backend():
     assert store.insight_backend == {}
 
 
-def test_backend_defaults_do_not_use_decommissioned_models():
-    defaults = {(p, cfg["model"]) for p, cfg in _LLM_BACKEND_DEFAULTS.items()}
-    assert defaults.isdisjoint(DECOMMISSIONED_MODELS)
-    assert ("groq", "llama-3.3-70b-versatile") in DECOMMISSIONED_MODELS
+def test_platform_defaults_exclude_retired_providers():
+    assert set(_LLM_BACKEND_DEFAULTS).isdisjoint(
+        {"groq", "cerebras", "ollama", "ollama_cloud"}
+    )

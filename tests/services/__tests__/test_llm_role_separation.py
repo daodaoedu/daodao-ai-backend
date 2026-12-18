@@ -9,11 +9,9 @@ Regression tests for daodao-ai-backend#121：系統指示與使用者內容要�
   - 帶使用者內容的呼叫端（playground chat、process_feedback）走新介面
 """
 
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
 import pytest
 
 from src.routers.admin import playground
@@ -48,7 +46,7 @@ def _chat_completion_response():
 
 def _fake_sdk(backend: str) -> MagicMock:
     sdk = MagicMock()
-    if backend in ("groq", "cerebras", "openrouter", "nvidia"):
+    if backend in ("cloudflare", "nvidia", "openrouter"):
         sdk.chat.completions.create = AsyncMock(
             return_value=_chat_completion_response()
         )
@@ -85,7 +83,7 @@ def _fake_sdk(backend: str) -> MagicMock:
 
 def _sent_payload(backend: str, sdk: MagicMock) -> tuple[str | None, str]:
     """從 SDK 呼叫取出 (system 指示, user 內容)；system 不存在時回 None"""
-    if backend in ("groq", "cerebras", "openrouter", "nvidia"):
+    if backend in ("cloudflare", "nvidia", "openrouter"):
         messages = sdk.chat.completions.create.await_args.kwargs["messages"]
         systems = [m["content"] for m in messages if m["role"] == "system"]
         users = [m["content"] for m in messages if m["role"] == "user"]
@@ -108,7 +106,7 @@ def _sent_payload(backend: str, sdk: MagicMock) -> tuple[str | None, str]:
     raise AssertionError(backend)
 
 
-SDK_BACKENDS = ["openai", "anthropic", "gemini", "groq", "cerebras", "openrouter"]
+SDK_BACKENDS = ["openai", "anthropic", "gemini", "cloudflare", "nvidia", "openrouter"]
 
 
 @pytest.mark.asyncio
@@ -145,22 +143,6 @@ async def test_plain_string_call_keeps_legacy_single_user_message(backend):
 
 
 @pytest.mark.asyncio
-async def test_ollama_sends_system_field_separately():
-    client = _client("ollama")
-    response = MagicMock()
-    response.json.return_value = {"response": "好", "done_reason": "stop"}
-    with patch.object(
-        httpx.AsyncClient, "post", AsyncMock(return_value=response)
-    ) as post:
-        await client.generate(USER_INPUT, system=SYSTEM)
-
-    payload = post.await_args.kwargs["json"]
-    assert payload["system"] == SYSTEM + SUFFIX
-    assert payload["prompt"] == USER_INPUT
-    assert "USER_SENTINEL_121" not in json.dumps(payload["system"])
-
-
-@pytest.mark.asyncio
 async def test_gemma_on_gemini_falls_back_to_single_user_message():
     """Gemma 不接受 system_instruction：合成單一 user 訊息，指示在前、使用者內容在分隔線後"""
     client = _client("gemini", model="gemma-3-27b-it")
@@ -177,8 +159,8 @@ async def test_gemma_on_gemini_falls_back_to_single_user_message():
 
 @pytest.mark.asyncio
 async def test_logging_client_forwards_system_and_counts_both_parts():
-    client = _client("groq")
-    sdk = _fake_sdk("groq")
+    client = _client("cloudflare")
+    sdk = _fake_sdk("cloudflare")
     client._backend._client = sdk
 
     def _no_db():
@@ -188,7 +170,7 @@ async def test_logging_client_forwards_system_and_counts_both_parts():
     with patch.object(logging_client, "_write_log") as write_log:
         await logging_client.generate(USER_INPUT, system=SYSTEM)
 
-    system, user = _sent_payload("groq", sdk)
+    system, user = _sent_payload("cloudflare", sdk)
     assert system == SYSTEM + SUFFIX
     assert user == USER_INPUT
     assert write_log.call_args.kwargs["prompt_chars"] >= len(SYSTEM) + len(USER_INPUT)
@@ -198,7 +180,7 @@ async def test_logging_client_forwards_system_and_counts_both_parts():
 
 
 def test_playground_chat_keeps_db_system_prompt_and_message_apart():
-    model = SimpleNamespace(provider="groq", model_name="m")
+    model = SimpleNamespace(provider="openrouter", model_name="m")
     system_prompt = SimpleNamespace(content="DB 管理的系統指示")
     db = MagicMock()
     db.query.return_value.filter.return_value.first.side_effect = [
@@ -212,7 +194,7 @@ def test_playground_chat_keeps_db_system_prompt_and_message_apart():
         db,
     )
 
-    assert provider == "groq"
+    assert provider == "openrouter"
     assert prompt.system == "DB 管理的系統指示"
     assert prompt.user == USER_INPUT
 

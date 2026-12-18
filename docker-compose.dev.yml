@@ -78,17 +78,3 @@ services:
       start_period: 10s
       start_interval: 2s
     logging: *default-logging
-
-  ollama-dev:
-    image: ollama/ollama
-    container_name: daodao-ai-backend-ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ./ollama_models:/root/.ollama
-    networks:
-      - dev-daodao-network
-    restart: unless-stopped
-    logging: *default-logging
-    profiles:
-      - ollama

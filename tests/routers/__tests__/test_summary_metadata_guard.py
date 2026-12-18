@@ -31,9 +31,9 @@ def service(monkeypatch):
     settings = SimpleNamespace(
         jwt_security="synthetic-jwt-signing-secret-for-issue-238-only",
         api_secret_key="synthetic-service-secret-238",
-        insight=SimpleNamespace(llm_backend="groq"),
+        insight=SimpleNamespace(llm_backend="openrouter"),
         llm_backend={
-            "groq": SimpleNamespace(
+            "openrouter": SimpleNamespace(
                 url="https://provider.invalid",
                 model="synthetic-model-238",
                 api_key="synthetic-platform-key-238",
@@ -41,7 +41,7 @@ def service(monkeypatch):
         },
     )
     generate = AsyncMock(
-        return_value=("大家很投入。", 0, {"finish_reason": "stop"}, "groq")
+        return_value=("大家很投入。", 0, {"finish_reason": "stop"}, "openrouter")
     )
 
     class FakeBackend:
@@ -49,7 +49,7 @@ def service(monkeypatch):
             self.config = config
             self.generate = generate
 
-    monkeypatch.setitem(llm_client._BACKEND_MAP, "groq", FakeBackend)
+    monkeypatch.setitem(llm_client._BACKEND_MAP, "openrouter", FakeBackend)
     monkeypatch.setattr(dependencies, "get_settings", lambda: settings)
     monkeypatch.setattr(verify_jwt, "get_settings", lambda: settings)
     monkeypatch.setattr(cohort_summary.limiter, "enabled", False)
@@ -68,7 +68,7 @@ def service(monkeypatch):
 def request_payload(mode="platform"):
     payload = deepcopy(PAYLOAD)
     if mode == "own-key":
-        payload.update(provider="groq", apiKey="synthetic-own-key-238")
+        payload.update(provider="openrouter", apiKey="synthetic-own-key-238")
     return payload
 
 

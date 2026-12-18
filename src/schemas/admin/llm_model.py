@@ -2,7 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from src.config import RETIRED_PLATFORM_PROVIDERS
 
 
 class LLMModelCreate(BaseModel):
@@ -14,6 +16,13 @@ class LLMModelCreate(BaseModel):
     output_cost_per_1m: Decimal = Decimal("0")
     cached_input_cost_per_1m: Decimal = Decimal("0")
     notes: Optional[str] = None
+
+    @field_validator("provider")
+    @classmethod
+    def validate_provider(cls, value: str) -> str:
+        if value.strip().lower() in RETIRED_PLATFORM_PROVIDERS:
+            raise ValueError("此供應商已停用")
+        return value
 
 
 class LLMModelUpdate(BaseModel):

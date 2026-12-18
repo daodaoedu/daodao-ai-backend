@@ -27,7 +27,7 @@
 | **InsightService** | `services/insight/insight_service.py` | 打卡統計分析 → Prompt 組合 → LLM 洞察生成 |
 | **InsightScheduler** | `services/insight/insight_scheduler.py` | APScheduler 每日 01:00 UTC 觸發 |
 | **FeedbackService** | `services/feedback.py` | Review/Project 上下文準備 → RAG Prompt → LLM |
-| **LLMClient** | `services/llm/client.py` | OpenAI / Gemini / Anthropic / Ollama 統一介面 |
+| **LLMClient** | `services/llm/client.py` | OpenAI / Gemini / Anthropic / Cloudflare / NVIDIA / OpenRouter 統一介面 |
 | **CacheClient** | `services/cache/client.py` | Redis TTL 快取管理 |
 
 ---
@@ -157,7 +157,7 @@ GET /v1/recommendation/rank_feed
 | OpenAI | `openai` AsyncOpenAI | `LLM_BACKEND__OPENAI__*` |
 | Gemini | `google-genai` | `LLM_BACKEND__GEMINI__*` |
 | Anthropic | `anthropic` AsyncAnthropic | `LLM_BACKEND__ANTHROPIC__*` |
-| Ollama | httpx（本地） | `LLM_BACKEND__OLLAMA__*` |
+| Cloudflare | OpenAI Chat Completions | `CLOUDFLARE_ACCOUNT_ID`、`LLM_BACKEND__CLOUDFLARE__API_KEY` |
 
 切換方式：`INSIGHT__LLM_BACKEND=openai` 或 `--backend openai`
 

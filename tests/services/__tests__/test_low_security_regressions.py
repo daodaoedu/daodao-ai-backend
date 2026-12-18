@@ -67,14 +67,17 @@ def test_rank_feed_closes_connection_even_when_query_fails(fail):
             db_user="u", db_password="p", db_host="h", db_port=5432, db_name="d"
         )
     )
-    with patch.object(rank_feed.psycopg2, "connect", return_value=conn), patch.object(
-        rank_feed, "get_settings", return_value=settings
+    with (
+        patch.object(rank_feed.psycopg2, "connect", return_value=conn),
+        patch.object(rank_feed, "get_settings", return_value=settings),
     ):
         if fail:
             with pytest.raises(RuntimeError):
                 rank_feed.get_feed(after_id=None, page_size=5, types=["practice"])
         else:
-            assert rank_feed.get_feed(after_id=None, page_size=5, types=["practice"]) == []
+            assert (
+                rank_feed.get_feed(after_id=None, page_size=5, types=["practice"]) == []
+            )
     assert conn.closed is True
     assert conn.cursor_closed is True
 
@@ -89,7 +92,7 @@ class _FakeLLM:
 
     async def generate(self, prompt, **kwargs):
         self.prompts.append(prompt)
-        return "很棒的回顧", 0.0, self.usage, "groq"
+        return "很棒的回顧", 0.0, self.usage, "cloudflare"
 
 
 class _FakeCache:
@@ -119,9 +122,7 @@ class _FakeDB:
 def _run(usage, context="今天回顧了一週的練習"):
     llm, cache, db = _FakeLLM(usage), _FakeCache(), _FakeDB()
     req = GenerateFeedbackRequest(reviewId=1, style="warm", thinkingMethod="5w1h")
-    asyncio.run(
-        feedback_module.process_feedback(req, llm, context, "t-1", cache, db)
-    )
+    asyncio.run(feedback_module.process_feedback(req, llm, context, "t-1", cache, db))
     return llm, cache, db
 
 

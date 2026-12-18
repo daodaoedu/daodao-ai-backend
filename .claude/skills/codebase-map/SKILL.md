@@ -25,7 +25,7 @@ description: daodao-ai-backend codebase 地圖——FastAPI 分層、LLM client 
 
 ## LLM 呼叫組織
 
-- 統一入口 `src/services/llm/client.py` 的 `LLMClient`，`_BACKEND_MAP` 註冊 **10 個 provider**（openai/gemini/anthropic/ollama/groq + cloudflare/nvidia/cerebras/openrouter/ollama_cloud，後五個共用 OpenAIChatBackend）。
+- 統一入口 `src/services/llm/client.py` 的 `LLMClient`，`_BACKEND_MAP` 註冊 6 個平台 provider（openai/gemini/anthropic + cloudflare/nvidia/openrouter，後三個共用 OpenAIChatBackend）。
 - `BaseLLMBackend.generate() -> (output, cost, usage, backend_name)`；guardrail 後綴自動注入；`LoggingLLMClient` 每次呼叫寫 `AIQueryLog`。
 - Prompt 在 `src/services/prompts/`（`.txt` 模板 + prompts.py）。
 - Insight 排程：模型優先讀 DB `ai_service_configs`（service='insight', is_active），fallback `settings.insight.llm_backend`。**已知缺陷**：`llm/factory.py` 硬編碼 `"gemini"`，未讀 active config。

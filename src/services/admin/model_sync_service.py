@@ -16,16 +16,12 @@ from src.logger import AppLogger
 logger = AppLogger(__name__).get_logger()
 
 SUPPORTED_PROVIDERS = {
-    "groq",
     "openai",
     "anthropic",
     "gemini",
     "nvidia",
-    "cerebras",
     "cloudflare",
-    "ollama_cloud",
     "openrouter",
-    "ollama",
 }
 
 
@@ -80,11 +76,6 @@ async def _fetch_models(provider: str, settings: Settings) -> list[dict]:
     cfg = settings.llm_backend.get(provider)
     api_key = cfg.api_key if cfg else None
 
-    if provider == "groq":
-        return await _fetch_openai_models(
-            "https://api.groq.com/openai/v1/models", api_key, provider
-        )
-
     if provider == "openai":
         return await _fetch_openai_models(
             "https://api.openai.com/v1/models", api_key, provider
@@ -93,11 +84,6 @@ async def _fetch_models(provider: str, settings: Settings) -> list[dict]:
     if provider == "nvidia":
         return await _fetch_openai_models(
             "https://integrate.api.nvidia.com/v1/models", api_key, provider
-        )
-
-    if provider == "cerebras":
-        return await _fetch_openai_models(
-            "https://api.cerebras.ai/v1/models", api_key, provider
         )
 
     if provider == "openrouter":
@@ -112,14 +98,6 @@ async def _fetch_models(provider: str, settings: Settings) -> list[dict]:
     if provider == "cloudflare":
         account_id = settings.cloudflare_account_id
         return await _fetch_cloudflare_models(account_id, api_key)
-
-    if provider == "ollama_cloud":
-        return await _fetch_ollama_cloud_models(api_key)
-
-    if provider == "ollama":
-        url = cfg.url if cfg else "http://ollama:11434"
-        base = url.rstrip("/").replace("/api/generate", "").replace("/v1", "")
-        return await _fetch_ollama_local_models(base)
 
     return []
 
@@ -233,30 +211,3 @@ async def _fetch_cloudflare_models(
                 }
             )
         return result
-
-
-async def _fetch_ollama_cloud_models(api_key: Optional[str]) -> list[dict]:
-    """Ollama cloud models listing（https://ollama.com/api/tags）"""
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get("https://ollama.com/api/tags", headers=headers)
-        resp.raise_for_status()
-        data = resp.json().get("models", [])
-        return [
-            {"model_name": m["model"], "display_name": m.get("name") or m.get("model")}
-            for m in data
-            if isinstance(m, dict) and m.get("model")
-        ]
-
-
-async def _fetch_ollama_local_models(base_url: str) -> list[dict]:
-    """Local Ollama /api/tags"""
-    async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.get(f"{base_url}/api/tags")
-        resp.raise_for_status()
-        data = resp.json().get("models", [])
-        return [
-            {"model_name": m["model"], "display_name": m.get("name") or m.get("model")}
-            for m in data
-            if isinstance(m, dict) and m.get("model")
-        ]

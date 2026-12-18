@@ -17,7 +17,7 @@ class AIQueryLog(Base):
         UUID(as_uuid=True), nullable=False, default=uuid.uuid4, index=True
     )
 
-    # 呼叫的 backend：groq / gemini / openai / anthropic / ollama
+    # 呼叫的 backend：cloudflare / gemini / openai / anthropic / nvidia / openrouter
     backend = Column(String(50), nullable=False)
 
     # 呼叫時的 model 名稱（記錄歷史，可能與現在設定不同）

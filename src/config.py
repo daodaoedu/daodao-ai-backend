@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -116,6 +116,9 @@ class ClickHouseSettings(BaseSettings):
     database: str = Field(default="default", description="ClickHouse 資料庫名稱")
 
 
+RETIRED_PLATFORM_PROVIDERS = frozenset({"groq", "cerebras", "ollama_cloud", "ollama"})
+
+
 class InsightSettings(BaseConfigSettings):
     """精選洞察排程設定"""
 
@@ -128,27 +131,19 @@ class InsightSettings(BaseConfigSettings):
     )
 
     schedule_cron: str = "0 1 * * *"  # 預設每天 01:00 UTC
-    # 預設 cloudflare：groq 免費層的 llama-3.3-70b-versatile 已下架（404），dev env 沒設 INSIGHT__LLM_BACKEND
-    # 時平台 AI（精選洞察、場次成果摘要）一定失敗；cloudflare 只需 CLOUDFLARE_ACCOUNT_ID + LLM_BACKEND__CLOUDFLARE__API_KEY
     llm_backend: str = "cloudflare"
 
+    @field_validator("llm_backend")
+    @classmethod
+    def _fallback_for_retired_provider(cls, value: str) -> str:
+        return (
+            "cloudflare"
+            if value.strip().lower() in RETIRED_PLATFORM_PROVIDERS
+            else value
+        )
 
-# 供應商已下架、呼叫必定失敗的 (provider, model_name)。新增模型預設值或 DB 設定時對照這份清單；
-# 排程遇到 DB 設定指向這裡的模型會直接改用 settings.insight.llm_backend。
-# 來源：https://console.groq.com/docs/deprecations（2026-12-12 查核）
-DECOMMISSIONED_MODELS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("groq", "llama-3.3-70b-versatile"),  # 2026-08-16 下架，建議 gpt-oss-120b
-        ("groq", "llama-3.1-8b-instant"),  # 2026-08-16 下架，建議 openai/gpt-oss-20b
-        ("groq", "meta-llama/llama-4-scout-17b-16e-instruct"),  # 2026-07-17 下架
-        ("groq", "qwen/qwen3-32b"),  # 2026-07-17 下架
-        ("groq", "groq/compound"),  # 2026-09-21 下架
-        ("groq", "groq/compound-mini"),  # 2026-09-21 下架
-    }
-)
 
 _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
-    "ollama": {"url": "http://ollama-dev:11434/api/generate", "model": "qwen2.5:1.5b"},
     "openai": {"url": "https://api.openai.com/v1/responses", "model": "gpt-4o"},
     "gemini": {
         "url": "https://generativelanguage.googleapis.com",
@@ -157,10 +152,6 @@ _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
     "anthropic": {
         "url": "https://api.anthropic.com/v1/messages",
         "model": "claude-3-5-sonnet-20241022",
-    },
-    "groq": {
-        "url": "https://api.groq.com/openai/v1",
-        "model": "openai/gpt-oss-20b",
     },
     "cloudflare": {
         "url": "https://api.cloudflare.com/client/v4/accounts/PLACEHOLDER/ai/v1",
@@ -171,17 +162,9 @@ _LLM_BACKEND_DEFAULTS: Dict[str, Dict[str, str]] = {
         "url": "https://integrate.api.nvidia.com/v1",
         "model": "meta/llama-3.3-70b-instruct",
     },
-    "cerebras": {
-        "url": "https://api.cerebras.ai/v1",
-        "model": "llama3.1-8b",
-    },
     "openrouter": {
         "url": "https://openrouter.ai/api/v1",
         "model": "meta-llama/llama-3.3-70b-instruct:free",
-    },
-    "ollama_cloud": {
-        "url": "https://ollama.com/v1",
-        "model": "gpt-oss:120b",
     },
 }
 
@@ -223,6 +206,8 @@ class Settings(BaseConfigSettings):
             return data
         merged: Dict[str, Dict] = {k: dict(v) for k, v in _LLM_BACKEND_DEFAULTS.items()}
         for provider, cfg in llm_data.items():
+            if provider.strip().lower() in RETIRED_PLATFORM_PROVIDERS:
+                continue
             if isinstance(cfg, dict):
                 merged.setdefault(provider, {})
                 merged[provider].update(
